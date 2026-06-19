@@ -18,6 +18,7 @@ from models import (
 from decimal import Decimal, InvalidOperation
 from datetime import date, timedelta
 import json
+import os
 import pandas as pd
 
 st.set_page_config(page_title="个人资产追踪", layout="wide")
@@ -1091,14 +1092,16 @@ with tabs[6]:
     # ── 数据导出 ──
     st.markdown("### 数据备份 / 导出")
 
-    col_exp1, col_exp2 = st.columns(2)
+    all_data = export_all_data()
+    json_str = json.dumps(all_data, ensure_ascii=False, indent=2)
+    today_str = date.today().isoformat()
+
+    col_exp1, col_exp2, col_exp3 = st.columns(3)
     with col_exp1:
-        all_data = export_all_data()
-        json_str = json.dumps(all_data, ensure_ascii=False, indent=2)
         st.download_button(
-            label="导出 JSON（完整备份）",
+            label="⬇ 下载 JSON",
             data=json_str,
-            file_name=f"backup_{date.today().isoformat()}.json",
+            file_name=f"backup_{today_str}.json",
             mime="application/json",
         )
     with col_exp2:
@@ -1112,15 +1115,27 @@ with tabs[6]:
             df = pd.DataFrame(rows)
             csv_data = df.to_csv(index=False).encode("utf-8-sig")
             st.download_button(
-                label="导出 CSV（Excel 查看）",
+                label="⬇ 下载 CSV",
                 data=csv_data,
-                file_name=f"backup_{date.today().isoformat()}.csv",
+                file_name=f"backup_{today_str}.csv",
                 mime="text/csv",
             )
         else:
             st.caption("暂无数据可导出")
+    with col_exp3:
+        if st.button("💾 保存到备份目录"):
+            backup_dir = os.path.join(os.path.dirname(__file__), "backups")
+            os.makedirs(backup_dir, exist_ok=True)
+            json_path = os.path.join(backup_dir, f"backup_{today_str}.json")
+            csv_path = os.path.join(backup_dir, f"backup_{today_str}.csv")
+            with open(json_path, "w", encoding="utf-8") as f:
+                f.write(json_str)
+            if rows:
+                df.to_csv(csv_path, index=False, encoding="utf-8-sig")
+            st.success(f"已保存到 backups/ 目录\n\nJSON: {json_path}\n\nCSV: {csv_path}")
+            st.caption("此目录在 .gitignore 中已排除，不会被 Git 存档。")
 
-    st.caption("JSON 用于备份恢复；CSV 用于在 Excel 中查看。文件会进浏览器默认下载文件夹，导出后建议手动挪到云盘同步目录。")
+    st.caption("「下载」按钮走浏览器默认下载文件夹；「保存到备份目录」直接写入项目 `backups/` 文件夹。")
 
     st.divider()
 
