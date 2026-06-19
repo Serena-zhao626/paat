@@ -217,8 +217,7 @@ with tabs[2]:
             h = get_holding(st.session_state.hold_edit_id)
         else:
             h = None
-        is_disposed = h and h["status"] == "已处置"
-        locked = is_disposed  # 已处置持仓仅可编辑 reason/notes
+        locked = h is not None and h["status"] == "已处置"
 
         with st.form("holding_form"):
             st.markdown("**新增持仓**" if mode == "add" else "**编辑持仓**")
@@ -226,10 +225,6 @@ with tabs[2]:
                 st.warning("该持仓已处置，仅可编辑「买入原因」字段，其余字段已锁定。")
 
             accounts = get_all_accounts()
-            if not accounts:
-                st.error("请先在「账户」标签页创建至少一个账户，再录入持仓。")
-                st.stop()
-
             account_options = {f"{a['name']} ({a['platform']})": a["id"] for a in accounts}
             if h:
                 current_label = next((k for k, v in account_options.items() if v == h["account_id"]), list(account_options.keys())[0])
@@ -334,7 +329,7 @@ with tabs[2]:
                     insert_holding(**params)
                     st.success(f"已新增持仓「{product_name}」")
                 else:
-                    if is_disposed:
+                    if locked:
                         update_holding(h["id"], h["account_id"], h["product_name"], h["holding_type"],
                                        h["principal"], h["currency"], h["expected_annual_return"],
                                        h["expected_return_min"], h["expected_return_max"],
@@ -390,7 +385,13 @@ with tabs[2]:
             st.rerun()
 
     if st.session_state.hold_form_mode in ("add", "edit"):
-        show_holding_form(st.session_state.hold_form_mode)
+        if not get_all_accounts():
+            st.error("请先在「账户」标签页创建至少一个账户，再录入持仓。")
+            if st.button("返回"):
+                st.session_state.hold_form_mode = None
+                st.rerun()
+        else:
+            show_holding_form(st.session_state.hold_form_mode)
 
     if st.session_state.hold_confirm_del is not None:
         show_holding_delete_confirm(st.session_state.hold_confirm_del)
