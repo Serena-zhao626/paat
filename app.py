@@ -35,7 +35,14 @@ with tabs[1]:
     ACCOUNT_TYPES = ["银行", "三方支付", "券商"]
     CURRENCIES = ["CNY", "GBP", "USD", "EUR"]
     REGIONS = ["境内", "境外"]
-    PLATFORM_HINTS = ["工行", "微信", "支付宝", "HSBC UK", "工行Visa", "苏格兰银行"]
+    PLATFORMS = [
+        "工行", "建行", "农行", "中行", "交行", "招行",
+        "浦发", "中信", "兴业", "光大", "民生", "平安", "邮储",
+        "微信", "支付宝",
+        "HSBC UK", "工行Visa", "苏格兰银行",
+        "Barclays", "Lloyds", "NatWest", "HSBC HK", "中银香港",
+        "华泰证券", "老虎证券", "富途证券",
+    ]
 
     # ── helper: show add/edit form ──
     def show_account_form(mode):
@@ -47,11 +54,22 @@ with tabs[1]:
         with st.form("account_form"):
             st.markdown("**新增账户**" if mode == "add" else "**编辑账户**")
             name = st.text_input("账户名 *", value=acc["name"] if acc else "")
-            platform = st.text_input(
-                "平台 *",
-                value=acc["platform"] if acc else "",
-                help=f"常用平台：{', '.join(PLATFORM_HINTS)}。也可手动输入自定义值。",
-            )
+
+            platform_options = PLATFORMS + ["其他（手动输入）"]
+            existing_platform = acc["platform"] if acc else ""
+            if existing_platform and existing_platform in PLATFORMS:
+                idx_p = PLATFORMS.index(existing_platform)
+            else:
+                idx_p = len(PLATFORMS)  # "其他"
+            platform_select = st.selectbox("平台 *", platform_options, index=idx_p)
+            if platform_select == "其他（手动输入）":
+                platform_value = st.text_input(
+                    "输入平台名称",
+                    value=existing_platform if existing_platform not in PLATFORMS else "",
+                )
+            else:
+                platform_value = platform_select
+
             col1, col2, col3 = st.columns(3)
             with col1:
                 idx_t = ACCOUNT_TYPES.index(acc["account_type"]) if acc else 0
@@ -79,7 +97,7 @@ with tabs[1]:
                 errors = []
                 if not name.strip():
                     errors.append("账户名不能为空")
-                if not platform.strip():
+                if not platform_value.strip():
                     errors.append("平台不能为空")
                 try:
                     d = Decimal(balance)
@@ -94,10 +112,10 @@ with tabs[1]:
                     st.stop()  # keep form open
 
                 if mode == "add":
-                    insert_account(name.strip(), platform.strip(), account_type, currency, region, balance.strip())
+                    insert_account(name.strip(), platform_value.strip(), account_type, currency, region, balance.strip())
                     st.success(f"已新增账户「{name}」")
                 else:
-                    update_account(st.session_state.acct_edit_id, name.strip(), platform.strip(), account_type, currency, region, balance.strip())
+                    update_account(st.session_state.acct_edit_id, name.strip(), platform_value.strip(), account_type, currency, region, balance.strip())
                     st.success(f"已更新账户「{name}」")
                 st.session_state.acct_form_mode = None
                 st.session_state.acct_edit_id = None
