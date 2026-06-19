@@ -513,7 +513,73 @@ with tabs[2]:
 # ── 到期日历 ──
 with tabs[3]:
     st.subheader("到期日历")
-    st.info("待实现 — 逾期高亮、未来到期排序")
+
+    today = date.today()
+    holdings = get_all_holdings()
+    dated = [h for h in holdings if h["end_date"]]
+
+    if not dated:
+        st.info("暂无有到期日的持仓。现金管理类（零钱通/余额宝）无固定到期日，不在此显示。")
+    else:
+        overdue = [h for h in dated if h["end_date"] < today.isoformat() and h["status"] == "已到期"]
+        upcoming = sorted(
+            [h for h in dated if h not in overdue],
+            key=lambda h: h["end_date"],
+        )
+
+        # ── Overdue section ──
+        if overdue:
+            st.markdown("### 🔴 已逾期未处置")
+            for h in overdue:
+                days_overdue = (today - date.fromisoformat(h["end_date"])).days
+                st.error(
+                    f"**{h['product_name']}**　|　"
+                    f"{h['account_name']}　|　"
+                    f"本金 {h['principal']} {h['currency']}　|　"
+                    f"到期日 {h['end_date']}　|　"
+                    f"已逾期 **{days_overdue}** 天未处置"
+                )
+        else:
+            st.success("没有逾期未处置的持仓")
+
+        # ── Upcoming section ──
+        if upcoming:
+            st.markdown("### 📅 未来到期")
+            hdr = st.columns([2.5, 1.5, 1.2, 0.8, 1.2, 1.2, 1])
+            hdr[0].markdown("**产品名**")
+            hdr[1].markdown("**账户**")
+            hdr[2].markdown("**本金**")
+            hdr[3].markdown("**币种**")
+            hdr[4].markdown("**到期日**")
+            hdr[5].markdown("**距到期**")
+            hdr[6].markdown("**状态**")
+            st.divider()
+            for h in upcoming:
+                end_d = date.fromisoformat(h["end_date"])
+                if end_d < today:
+                    days_label = f"—"
+                else:
+                    days_left = (end_d - today).days
+                    if days_left == 0:
+                        days_label = "今天到期"
+                    elif days_left == 1:
+                        days_label = "明天到期"
+                    elif days_left <= 7:
+                        days_label = f"🟡 {days_left} 天"
+                    else:
+                        days_label = f"{days_left} 天"
+
+                status_label = f"{STATUS_LABELS.get(h['status'], '')} {h['status']}"
+                row = st.columns([2.5, 1.5, 1.2, 0.8, 1.2, 1.2, 1])
+                row[0].write(h["product_name"])
+                row[1].write(h["account_name"])
+                row[2].write(h["principal"])
+                row[3].write(h["currency"])
+                row[4].write(h["end_date"])
+                row[5].write(days_label)
+                row[6].write(status_label)
+        else:
+            st.info("暂无未来到期的持仓")
 
 # ── 产品目录 ──
 with tabs[4]:
