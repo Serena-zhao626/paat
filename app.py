@@ -557,26 +557,44 @@ with tabs[6]:
     rate_map = {r["currency_pair"]: r for r in rates}
 
     pairs = [("GBP/CNY", "英镑 → 人民币"), ("USD/CNY", "美元 → 人民币"), ("EUR/CNY", "欧元 → 人民币")]
-    for pair, label in pairs:
+    new_values = {}
+    cols = st.columns(3)
+    for i, (pair, label) in enumerate(pairs):
         existing = rate_map.get(pair)
         current_val = existing["rate"] if existing else ""
         updated = existing["updated_date"] if existing else "未设置"
+        with cols[i]:
+            new_values[pair] = st.text_input(
+                f"{label} ({pair})",
+                value=current_val,
+                key=f"rate_{pair}",
+                help=f"上次更新：{updated}",
+            )
 
-        col1, col2, col3 = st.columns([2, 1.5, 2.5])
-        with col1:
-            new_rate = st.text_input(f"{label} ({pair})", value=current_val, key=f"rate_{pair}", help=f"上次更新：{updated}")
-        with col2:
-            if st.button("保存", key=f"save_{pair}"):
-                try:
-                    d = Decimal(new_rate)
-                    if d <= 0:
-                        st.error("汇率必须大于 0")
-                    else:
-                        upsert_exchange_rate(pair, new_rate.strip())
-                        st.success(f"{pair} 汇率已更新")
-                        st.rerun()
-                except InvalidOperation:
-                    st.error("请输入有效数字")
+    if st.button("保存全部汇率"):
+        errors = []
+        saved = 0
+        for pair, label in pairs:
+            val = new_values[pair].strip()
+            if not val:
+                continue
+            try:
+                d = Decimal(val)
+                if d <= 0:
+                    errors.append(f"{pair} 汇率必须大于 0")
+                else:
+                    upsert_exchange_rate(pair, val)
+                    saved += 1
+            except InvalidOperation:
+                errors.append(f"{pair} 格式不正确")
+        if errors:
+            for e in errors:
+                st.error(e)
+        if saved > 0:
+            st.success(f"已保存 {saved} 组汇率")
+            st.rerun()
+        elif not errors:
+            st.info("未填写任何汇率")
 
     st.divider()
 
