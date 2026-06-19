@@ -155,3 +155,90 @@ def count_holdings_for_account(account_id):
     row = conn.execute("SELECT COUNT(*) AS n FROM holding WHERE account_id = ?", (account_id,)).fetchone()
     conn.close()
     return row["n"]
+
+
+# ── Holding CRUD ──
+
+def auto_expire_holdings():
+    """启动时自动将到期日 ≤ 今天的'持有中'持仓变为'已到期'"""
+    conn = get_db()
+    today = __import__("datetime").date.today().isoformat()
+    conn.execute(
+        "UPDATE holding SET status='已到期', updated_at=datetime('now','localtime') "
+        "WHERE status='持有中' AND end_date IS NOT NULL AND end_date <= ?",
+        (today,),
+    )
+    conn.commit()
+    conn.close()
+
+
+def get_all_holdings():
+    conn = get_db()
+    rows = conn.execute(
+        "SELECT h.*, a.name AS account_name FROM holding h JOIN account a ON h.account_id = a.id ORDER BY h.id"
+    ).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+
+def get_holding(holding_id):
+    conn = get_db()
+    row = conn.execute("SELECT * FROM holding WHERE id = ?", (holding_id,)).fetchone()
+    conn.close()
+    return dict(row) if row else None
+
+
+def insert_holding(account_id, product_name, holding_type, principal, currency,
+                   expected_annual_return, expected_return_min, expected_return_max,
+                   start_date, end_date, reason, risk_level, product_id=None):
+    conn = get_db()
+    conn.execute(
+        "INSERT INTO holding (account_id, product_name, holding_type, product_id, principal, "
+        "currency, expected_annual_return, expected_return_min, expected_return_max, "
+        "start_date, end_date, reason, risk_level) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (account_id, product_name, holding_type, product_id, principal, currency,
+         expected_annual_return, expected_return_min, expected_return_max,
+         start_date, end_date, reason, risk_level),
+    )
+    conn.commit()
+    conn.close()
+
+
+def update_holding(holding_id, account_id, product_name, holding_type, principal, currency,
+                   expected_annual_return, expected_return_min, expected_return_max,
+                   start_date, end_date, reason, risk_level):
+    conn = get_db()
+    conn.execute(
+        "UPDATE holding SET account_id=?, product_name=?, holding_type=?, principal=?, "
+        "currency=?, expected_annual_return=?, expected_return_min=?, expected_return_max=?, "
+        "start_date=?, end_date=?, reason=?, risk_level=?, "
+        "updated_at=datetime('now','localtime') WHERE id=?",
+        (account_id, product_name, holding_type, principal, currency,
+         expected_annual_return, expected_return_min, expected_return_max,
+         start_date, end_date, reason, risk_level, holding_id),
+    )
+    conn.commit()
+    conn.close()
+
+
+def delete_holding(holding_id):
+    conn = get_db()
+    conn.execute("DELETE FROM holding WHERE id = ?", (holding_id,))
+    conn.commit()
+    conn.close()
+
+
+def count_dispositions_for_holding(holding_id):
+    conn = get_db()
+    row = conn.execute("SELECT COUNT(*) AS n FROM disposition WHERE holding_id = ?", (holding_id,)).fetchone()
+    conn.close()
+    return row["n"]
+
+
+def delete_holding_with_dispositions(holding_id):
+    conn = get_db()
+    conn.execute("DELETE FROM disposition WHERE holding_id = ?", (holding_id,))
+    conn.execute("DELETE FROM holding WHERE id = ?", (holding_id,))
+    conn.commit()
+    conn.close()

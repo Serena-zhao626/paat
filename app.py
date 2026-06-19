@@ -1,19 +1,31 @@
 import streamlit as st
 from models import (
-    init_db, get_all_accounts, get_account,
-    insert_account, update_account, delete_account,
-    count_holdings_for_account,
+    init_db, auto_expire_holdings,
+    get_all_accounts, get_account,
+    insert_account, update_account, delete_account, count_holdings_for_account,
+    get_all_holdings, get_holding,
+    insert_holding, update_holding, delete_holding,
+    count_dispositions_for_holding, delete_holding_with_dispositions,
 )
 from decimal import Decimal, InvalidOperation
+from datetime import date
 
 st.set_page_config(page_title="个人资产追踪", layout="wide")
 init_db()
+auto_expire_holdings()
 
 st.title("个人资产追踪")
 
+CURRENCIES = ["CNY", "GBP", "USD", "EUR"]
+HOLDING_TYPES = ["定期理财", "结构性存款", "现金管理"]
+RISK_LEVELS = ["PR1", "PR2", "PR3"]
+STATUS_LABELS = {"持有中": "🟢", "已到期": "🟠", "提前赎回": "⚪", "已处置": "✅"}
+
 tabs = st.tabs(["总览", "账户", "持仓", "到期日历", "产品目录", "现金流", "设置"])
 
-# ── 总览 ──
+# ═══════════════════════════════════════════
+# 总览
+# ═══════════════════════════════════════════
 with tabs[0]:
     st.subheader("总资产看板")
     st.info("待实现 — 总资产、自由/锁定拆分、平台分布、币种分布、待办横幅")
@@ -24,16 +36,14 @@ with tabs[0]:
 with tabs[1]:
     st.subheader("账户管理")
 
-    # ── session state init ──
     if "acct_form_mode" not in st.session_state:
-        st.session_state.acct_form_mode = None      # None | "add" | "edit"
+        st.session_state.acct_form_mode = None
     if "acct_edit_id" not in st.session_state:
         st.session_state.acct_edit_id = None
     if "acct_confirm_del" not in st.session_state:
         st.session_state.acct_confirm_del = None
 
     ACCOUNT_TYPES = ["银行", "三方支付", "券商"]
-    CURRENCIES = ["CNY", "GBP", "USD", "EUR"]
     REGIONS = ["境内", "境外"]
     PLATFORMS = [
         "工行", "建行", "农行", "中行", "交行", "招行",
@@ -44,7 +54,6 @@ with tabs[1]:
         "华泰证券", "老虎证券", "富途证券",
     ]
 
-    # ── helper: show add/edit form ──
     def show_account_form(mode):
         if mode == "edit" and st.session_state.acct_edit_id:
             acc = get_account(st.session_state.acct_edit_id)
@@ -60,7 +69,7 @@ with tabs[1]:
             if existing_platform and existing_platform in PLATFORMS:
                 idx_p = PLATFORMS.index(existing_platform)
             else:
-                idx_p = len(PLATFORMS)  # "其他"
+                idx_p = len(PLATFORMS)
             platform_select = st.selectbox("平台 *", platform_options, index=idx_p)
             if platform_select == "其他（手动输入）":
                 platform_value = st.text_input(
@@ -93,7 +102,6 @@ with tabs[1]:
                 cancelled = st.form_submit_button("取消")
 
             if submitted:
-                # validate
                 errors = []
                 if not name.strip():
                     errors.append("账户名不能为空")
@@ -109,7 +117,7 @@ with tabs[1]:
                 if errors:
                     for e in errors:
                         st.error(e)
-                    st.stop()  # keep form open
+                    st.stop()
 
                 if mode == "add":
                     insert_account(name.strip(), platform_value.strip(), account_type, currency, region, balance.strip())
@@ -126,13 +134,11 @@ with tabs[1]:
                 st.session_state.acct_edit_id = None
                 st.rerun()
 
-    # ── handle delete confirmation ──
     def show_delete_confirm(account_id):
         acc = get_account(account_id)
         if not acc:
             st.session_state.acct_confirm_del = None
             st.rerun()
-
         n = count_holdings_for_account(account_id)
         if n > 0:
             st.error(f"无法删除账户「{acc['name']}」：该账户下有 {n} 笔持仓，请先处理持仓后再删账户。")
@@ -151,27 +157,20 @@ with tabs[1]:
                 st.session_state.acct_confirm_del = None
                 st.rerun()
 
-    # ── main flow ──
-
-    # Add button
     if st.session_state.acct_form_mode is None:
         if st.button("＋ 新增账户"):
             st.session_state.acct_form_mode = "add"
             st.rerun()
 
-    # Show form if adding/editing
     if st.session_state.acct_form_mode in ("add", "edit"):
         show_account_form(st.session_state.acct_form_mode)
 
-    # Show delete confirmation if pending
     if st.session_state.acct_confirm_del is not None:
         show_delete_confirm(st.session_state.acct_confirm_del)
 
-    # ── account table ──
     if st.session_state.acct_form_mode is None and st.session_state.acct_confirm_del is None:
         accounts = get_all_accounts()
         if accounts:
-            # header row
             hdr = st.columns([2, 1.5, 1.2, 0.8, 0.8, 1.2, 0.8, 0.8])
             hdr[0].markdown("**账户名**")
             hdr[1].markdown("**平台**")
@@ -182,7 +181,6 @@ with tabs[1]:
             hdr[6].markdown("**编辑**")
             hdr[7].markdown("**删除**")
             st.divider()
-
             for acc in accounts:
                 row = st.columns([2, 1.5, 1.2, 0.8, 0.8, 1.2, 0.8, 0.8])
                 row[0].write(acc["name"])
@@ -201,10 +199,241 @@ with tabs[1]:
         else:
             st.info("暂无账户，点击上方「＋ 新增账户」开始录入")
 
-# ── 持仓 ──
+# ═══════════════════════════════════════════
+# 持仓管理
+# ═══════════════════════════════════════════
 with tabs[2]:
     st.subheader("持仓管理")
-    st.info("待实现 — 固收持仓列表、新增、编辑、删除、状态流转")
+
+    if "hold_form_mode" not in st.session_state:
+        st.session_state.hold_form_mode = None  # None | "add" | "edit"
+    if "hold_edit_id" not in st.session_state:
+        st.session_state.hold_edit_id = None
+    if "hold_confirm_del" not in st.session_state:
+        st.session_state.hold_confirm_del = None
+
+    def show_holding_form(mode):
+        if mode == "edit" and st.session_state.hold_edit_id:
+            h = get_holding(st.session_state.hold_edit_id)
+        else:
+            h = None
+        is_disposed = h and h["status"] == "已处置"
+        locked = is_disposed  # 已处置持仓仅可编辑 reason/notes
+
+        with st.form("holding_form"):
+            st.markdown("**新增持仓**" if mode == "add" else "**编辑持仓**")
+            if locked:
+                st.warning("该持仓已处置，仅可编辑「买入原因」字段，其余字段已锁定。")
+
+            accounts = get_all_accounts()
+            if not accounts:
+                st.error("请先在「账户」标签页创建至少一个账户，再录入持仓。")
+                st.stop()
+
+            account_options = {f"{a['name']} ({a['platform']})": a["id"] for a in accounts}
+            if h:
+                current_label = next((k for k, v in account_options.items() if v == h["account_id"]), list(account_options.keys())[0])
+            else:
+                current_label = list(account_options.keys())[0]
+            account_label = st.selectbox("所属账户 *", list(account_options.keys()), index=list(account_options.keys()).index(current_label), disabled=locked)
+            account_id = account_options[account_label]
+
+            product_name = st.text_input("产品名 *", value=h["product_name"] if h else "", disabled=locked)
+
+            col1, col2 = st.columns(2)
+            with col1:
+                idx_t = HOLDING_TYPES.index(h["holding_type"]) if h else 0
+                holding_type = st.selectbox("持仓类型 *", HOLDING_TYPES, index=idx_t, disabled=locked)
+            with col2:
+                idx_c = CURRENCIES.index(h["currency"]) if h else 0
+                currency = st.selectbox("币种 *", CURRENCIES, index=idx_c, disabled=locked)
+
+            principal = st.text_input("本金 *", value=h["principal"] if h else "", disabled=locked, help="现金管理类填当前余额（≈市值）")
+
+            col_a, col_b = st.columns(2)
+            with col_a:
+                expected_annual_return = st.text_input(
+                    "预期年化 (%) *",
+                    value=h["expected_annual_return"] if h and h["expected_annual_return"] else "",
+                    disabled=locked,
+                    help="定期理财填具体值，结构性存款填中位数，现金管理填最新七日年化。填数字即可，不用加 %。",
+                )
+            with col_b:
+                idx_r = RISK_LEVELS.index(h["risk_level"]) if h and h["risk_level"] else 0
+                risk_level = st.selectbox("风险等级", RISK_LEVELS, index=idx_r, disabled=locked)
+
+            st.caption("预期收益区间（仅结构性存款填写，其他类型留空）")
+            col_min, col_max = st.columns(2)
+            with col_min:
+                exp_min = st.text_input("下限 (%)", value=h["expected_return_min"] if h and h["expected_return_min"] else "", disabled=locked)
+            with col_max:
+                exp_max = st.text_input("上限 (%)", value=h["expected_return_max"] if h and h["expected_return_max"] else "", disabled=locked)
+
+            col_d1, col_d2 = st.columns(2)
+            with col_d1:
+                start_date = st.date_input("起息日 *", value=date.fromisoformat(h["start_date"]) if h and h["start_date"] else date.today(), disabled=locked)
+            with col_d2:
+                end_date_val = date.fromisoformat(h["end_date"]) if h and h["end_date"] else None
+                end_date = st.date_input("到期日", value=end_date_val, disabled=locked, help="现金管理类留空（无固定到期日）")
+
+            reason = st.text_input("买入原因", value=h["reason"] if h and h["reason"] else "", help="一行文字，如'比同期定期高0.5%，保本'")
+
+            col_save, col_cancel = st.columns([1, 4])
+            with col_save:
+                submitted = st.form_submit_button("保存")
+            with col_cancel:
+                cancelled = st.form_submit_button("取消")
+
+            if submitted:
+                errors = []
+                if not product_name.strip():
+                    errors.append("产品名不能为空")
+                try:
+                    d = Decimal(principal)
+                    if d <= 0:
+                        errors.append("本金必须大于 0")
+                except InvalidOperation:
+                    errors.append("本金格式不正确，请输入数字")
+                if expected_annual_return.strip():
+                    try:
+                        Decimal(expected_annual_return)
+                    except InvalidOperation:
+                        errors.append("预期年化格式不正确")
+                if exp_min.strip():
+                    try:
+                        Decimal(exp_min)
+                    except InvalidOperation:
+                        errors.append("收益区间下限格式不正确")
+                if exp_max.strip():
+                    try:
+                        Decimal(exp_max)
+                    except InvalidOperation:
+                        errors.append("收益区间上限格式不正确")
+
+                if errors:
+                    for e in errors:
+                        st.error(e)
+                    st.stop()
+
+                params = {
+                    "account_id": account_id,
+                    "product_name": product_name.strip(),
+                    "holding_type": holding_type,
+                    "principal": principal.strip(),
+                    "currency": currency,
+                    "expected_annual_return": expected_annual_return.strip() or None,
+                    "expected_return_min": exp_min.strip() or None,
+                    "expected_return_max": exp_max.strip() or None,
+                    "start_date": start_date.isoformat(),
+                    "end_date": end_date.isoformat() if end_date else None,
+                    "reason": reason.strip() or None,
+                    "risk_level": risk_level,
+                }
+
+                if mode == "add":
+                    insert_holding(**params)
+                    st.success(f"已新增持仓「{product_name}」")
+                else:
+                    if is_disposed:
+                        update_holding(h["id"], h["account_id"], h["product_name"], h["holding_type"],
+                                       h["principal"], h["currency"], h["expected_annual_return"],
+                                       h["expected_return_min"], h["expected_return_max"],
+                                       h["start_date"], h["end_date"], reason.strip() or None, h["risk_level"])
+                        st.success(f"已更新持仓「{product_name}」的买入原因")
+                    else:
+                        update_holding(h["id"], **params)
+                        st.success(f"已更新持仓「{product_name}」")
+                st.session_state.hold_form_mode = None
+                st.session_state.hold_edit_id = None
+                st.rerun()
+
+            if cancelled:
+                st.session_state.hold_form_mode = None
+                st.session_state.hold_edit_id = None
+                st.rerun()
+
+    def show_holding_delete_confirm(holding_id):
+        h = get_holding(holding_id)
+        if not h:
+            st.session_state.hold_confirm_del = None
+            st.rerun()
+        n = count_dispositions_for_holding(holding_id)
+        if n > 0:
+            st.warning(f"持仓「{h['product_name']}」已有 {n} 条处置记录。删除持仓将同时删除这些处置记录，确认继续？")
+            c1, c2, c3 = st.columns([1, 1, 4])
+            if c1.button("确认级联删除", key="confirm_cascade_del"):
+                delete_holding_with_dispositions(holding_id)
+                st.success(f"已删除持仓「{h['product_name']}」及其 {n} 条处置记录")
+                st.session_state.hold_confirm_del = None
+                st.rerun()
+            if c2.button("取消", key="cancel_cascade_del"):
+                st.session_state.hold_confirm_del = None
+                st.rerun()
+        else:
+            st.warning(f"确认删除持仓「{h['product_name']}」？此操作不可撤销。")
+            c1, c2, c3 = st.columns([1, 1, 4])
+            if c1.button("确认删除", key="confirm_hold_del"):
+                delete_holding(holding_id)
+                st.success(f"已删除持仓「{h['product_name']}」")
+                st.session_state.hold_confirm_del = None
+                st.rerun()
+            if c2.button("取消", key="cancel_hold_del"):
+                st.session_state.hold_confirm_del = None
+                st.rerun()
+
+    # main flow
+    accounts_exist = len(get_all_accounts()) > 0
+
+    if st.session_state.hold_form_mode is None and st.session_state.hold_confirm_del is None:
+        if accounts_exist and st.button("＋ 新增持仓"):
+            st.session_state.hold_form_mode = "add"
+            st.rerun()
+
+    if st.session_state.hold_form_mode in ("add", "edit"):
+        show_holding_form(st.session_state.hold_form_mode)
+
+    if st.session_state.hold_confirm_del is not None:
+        show_holding_delete_confirm(st.session_state.hold_confirm_del)
+
+    if st.session_state.hold_form_mode is None and st.session_state.hold_confirm_del is None:
+        if not accounts_exist:
+            st.info("请先在「账户」标签页创建账户，再录入持仓。")
+        else:
+            holdings = get_all_holdings()
+            if holdings:
+                hdr = st.columns([2, 1.5, 1.2, 0.8, 1, 1.2, 1.2, 0.8, 0.8, 0.8])
+                hdr[0].markdown("**产品名**")
+                hdr[1].markdown("**账户**")
+                hdr[2].markdown("**类型**")
+                hdr[3].markdown("**本金**")
+                hdr[4].markdown("**币种**")
+                hdr[5].markdown("**起息日**")
+                hdr[6].markdown("**到期日**")
+                hdr[7].markdown("**状态**")
+                hdr[8].markdown("**编辑**")
+                hdr[9].markdown("**删除**")
+                st.divider()
+                for h in holdings:
+                    status_label = f"{STATUS_LABELS.get(h['status'], '')} {h['status']}"
+                    end_date_str = h["end_date"] if h["end_date"] else "—"
+                    row = st.columns([2, 1.5, 1.2, 1, 0.8, 1.2, 1.2, 1, 0.8, 0.8])
+                    row[0].write(h["product_name"])
+                    row[1].write(h["account_name"])
+                    row[2].write(h["holding_type"])
+                    row[3].write(h["principal"])
+                    row[4].write(h["currency"])
+                    row[5].write(h["start_date"])
+                    row[6].write(end_date_str)
+                    row[7].write(status_label)
+                    if row[8].button("✏️", key=f"hedit_{h['id']}"):
+                        st.session_state.hold_form_mode = "edit"
+                        st.session_state.hold_edit_id = h["id"]
+                        st.rerun()
+                    if row[9].button("🗑", key=f"hdel_{h['id']}"):
+                        st.session_state.hold_confirm_del = h["id"]
+                        st.rerun()
+            else:
+                st.info("暂无持仓，点击上方「＋ 新增持仓」开始录入")
 
 # ── 到期日历 ──
 with tabs[3]:
