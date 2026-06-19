@@ -1,5 +1,6 @@
 import sqlite3
 import os
+from datetime import date
 
 DB_DIR = os.path.join(os.path.dirname(__file__), "data")
 DB_PATH = os.path.join(DB_DIR, "paat.db")
@@ -104,3 +105,53 @@ def init_db():
     """)
     conn.commit()
     conn.close()
+
+
+# ── Account CRUD ──
+
+def get_all_accounts():
+    conn = get_db()
+    rows = conn.execute("SELECT * FROM account ORDER BY id").fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+
+def get_account(account_id):
+    conn = get_db()
+    row = conn.execute("SELECT * FROM account WHERE id = ?", (account_id,)).fetchone()
+    conn.close()
+    return dict(row) if row else None
+
+
+def insert_account(name, platform, account_type, currency, region, balance):
+    conn = get_db()
+    conn.execute(
+        "INSERT INTO account (name, platform, account_type, currency, region, balance) VALUES (?, ?, ?, ?, ?, ?)",
+        (name, platform, account_type, currency, region, balance),
+    )
+    conn.commit()
+    conn.close()
+
+
+def update_account(account_id, name, platform, account_type, currency, region, balance):
+    conn = get_db()
+    conn.execute(
+        "UPDATE account SET name=?, platform=?, account_type=?, currency=?, region=?, balance=?, updated_at=datetime('now','localtime') WHERE id=?",
+        (name, platform, account_type, currency, region, balance, account_id),
+    )
+    conn.commit()
+    conn.close()
+
+
+def delete_account(account_id):
+    conn = get_db()
+    conn.execute("DELETE FROM account WHERE id = ?", (account_id,))
+    conn.commit()
+    conn.close()
+
+
+def count_holdings_for_account(account_id):
+    conn = get_db()
+    row = conn.execute("SELECT COUNT(*) AS n FROM holding WHERE account_id = ?", (account_id,)).fetchone()
+    conn.close()
+    return row["n"]
