@@ -175,7 +175,7 @@ def auto_expire_holdings():
 def get_all_holdings():
     conn = get_db()
     rows = conn.execute(
-        "SELECT h.*, a.name AS account_name FROM holding h JOIN account a ON h.account_id = a.id ORDER BY h.id"
+        "SELECT h.*, a.name AS account_name, a.platform AS account_platform FROM holding h JOIN account a ON h.account_id = a.id ORDER BY h.id"
     ).fetchall()
     conn.close()
     return [dict(r) for r in rows]
@@ -322,3 +322,105 @@ def import_all_data(data):
     conn.execute("PRAGMA foreign_keys = ON")
     conn.commit()
     conn.close()
+
+
+# ── Dashboard data ──
+
+def get_dashboard_data():
+    from decimal import Decimal
+    from datetime import date as dt_date, timedelta
+
+    today = dt_date.today()
+    today_str = today.isoformat()
+    seven_days_str = (today + timedelta(days=7)).isoformat()
+
+    rates = get_exchange_rates()
+    rate_map = {r["currency_pair"]: Decimal(r["rate"]) for r in rates}
+    accounts = get_all_accounts()
+    holdings = get_all_holdings()
+    waterline_str = get_setting("waterline", "10000")
+    waterline = Decimal(waterline_str)
+
+    def to_cny(amount_str, currency):
+        if not amount_str:
+            return Decimal("0")
+        amount = Decimal(amount_str)
+        if currency == "CNY":
+            return amount
+        pair = f"{currency}/CNY"
+        rate = rate_map.get(pair)
+        return amount * rate if rate else Decimal("0")
+
+    # missing rates
+    used_currencies = set()
+    for a in accounts:
+        if a["currency"] != "CNY":
+            used_currencies.add(a["currency"])
+    for h in holdings:
+        if h["currency"] != "CNY":
+            used_currencies.add(h["currency"])
+    missing_rates = [f"{c}/CNY" for c in used_currencies if f"{c}/CNY" not in rate_map]
+
+    # totals
+    total_balance_cny = sum((to_cny(a["balance"], a["currency"]) for a in accounts), Decimal("0"))
+    total_holding_cny = sum((to_cny(h["principal"], h["currency"]) for h in holdings), Decimal("0"))
+    total_cny = total_balance_cny + total_holding_cny
+
+    # free vs locked
+    free_cash_cny = sum((to_cny(h["principal"], h["currency"]) for h in holdings if h["holding_type"] == "现金管理"), Decimal("0"))
+    free_cny = total_balance_cny + free_cash_cny
+    locked_cny = total_cny - free_cny
+    exceed_waterline = free_cny - waterline if free_cny > waterline else Decimal("0")
+
+    # by platform: account balance + its holdings, in CNY
+    acc_platform = {a["id"]: a["platform"] for a in accounts}
+    platform_cny = {}
+    for a in accounts:
+        amt = to_cny(a["balance"], a["currency"])
+        platform_cny[a["platform"]] = platform_cny.get(a["platform"], Decimal("0")) + amt
+    for h in holdings:
+        platform = acc_platform.get(h["account_id"], "")
+        amt = to_cny(h["principal"], h["currency"])
+        platform_cny[platform] = platform_cny.get(platform, Decimal("0")) + amt
+    by_platform = sorted(
+        [{"platform": k, "amount_cny": v} for k, v in platform_cny.items()],
+        key=lambda x: x["amount_cny"], reverse=True,
+    )
+
+    # by currency: sum in original currency
+    currency_orig = {}
+    for a in accounts:
+        cur = a["currency"]
+        amt = Decimal(a["balance"])
+        currency_orig[cur] = currency_orig.get(cur, Decimal("0")) + amt
+    for h in holdings:
+        cur = h["currency"]
+        amt = Decimal(h["principal"])
+        currency_orig[cur] = currency_orig.get(cur, Decimal("0")) + amt
+    by_currency = sorted(
+        [{"currency": k, "amount_orig": v, "amount_cny": to_cny(str(v), k)} for k, v in currency_orig.items()],
+        key=lambda x: x["amount_cny"], reverse=True,
+    )
+
+    # upcoming & overdue
+    upcoming = [h for h in holdings if h["end_date"] and today_str <= h["end_date"] <= seven_days_str and h["status"] == "持有中"]
+    upcoming_count = len(upcoming)
+    upcoming_total_cny = sum((to_cny(h["principal"], h["currency"]) for h in upcoming), Decimal("0"))
+    overdue = [h for h in holdings if h["end_date"] and h["end_date"] < today_str and h["status"] == "已到期"]
+    overdue_count = len(overdue)
+
+    return {
+        "total_cny": total_cny,
+        "free_cny": free_cny,
+        "locked_cny": locked_cny,
+        "total_balance_cny": total_balance_cny,
+        "total_holding_cny": total_holding_cny,
+        "by_platform": by_platform,
+        "by_currency": by_currency,
+        "upcoming_count": upcoming_count,
+        "upcoming_total_cny": upcoming_total_cny,
+        "overdue_count": overdue_count,
+        "waterline": waterline,
+        "exceed_waterline": exceed_waterline,
+        "missing_rates": missing_rates,
+    }

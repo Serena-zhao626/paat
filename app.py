@@ -9,6 +9,7 @@ from models import (
     get_exchange_rates, upsert_exchange_rate,
     get_setting, set_setting,
     export_all_data, import_all_data,
+    get_dashboard_data,
 )
 from decimal import Decimal, InvalidOperation
 from datetime import date
@@ -33,7 +34,75 @@ tabs = st.tabs(["总览", "账户", "持仓", "到期日历", "产品目录", "�
 # ═══════════════════════════════════════════
 with tabs[0]:
     st.subheader("总资产看板")
-    st.info("待实现 — 总资产、自由/锁定拆分、平台分布、币种分布、待办横幅")
+
+    d = get_dashboard_data()
+
+    # missing rates warning
+    if d["missing_rates"]:
+        st.warning(f"以下汇率未设置：{', '.join(d['missing_rates'])}。外币资产未计入人民币总额。请前往「设置」页填写。")
+
+    # ── 待办横幅 ──
+    overdue_count = d["overdue_count"]
+    upcoming_count = d["upcoming_count"]
+    upcoming_total = d["upcoming_total_cny"]
+    if overdue_count > 0 or upcoming_count > 0:
+        banner_parts = []
+        if overdue_count > 0:
+            banner_parts.append(f"🔴 {overdue_count} 笔持仓已逾期未处置")
+        if upcoming_count > 0:
+            banner_parts.append(f"🟡 未来 7 天内有 {upcoming_count} 笔到期，合计 {upcoming_total:,.2f} 元")
+        banner_text = "　|　".join(banner_parts)
+        st.warning(banner_text)
+    else:
+        st.success("暂无待处理的到期持仓")
+
+    # ── 总资产大数字 ──
+    total = d["total_cny"]
+    free = d["free_cny"]
+    locked = d["locked_cny"]
+    st.markdown(f"### 总资产（人民币）")
+    st.markdown(f"## ¥ {total:,.2f}")
+
+    col_free, col_locked = st.columns(2)
+    with col_free:
+        pct = f"{float(free / total * 100):.0f}%" if total > 0 else "0%"
+        st.metric("🟢 可自由支配", f"¥ {free:,.2f}", delta=pct)
+    with col_locked:
+        pct = f"{float(locked / total * 100):.0f}%" if total > 0 else "0%"
+        st.metric("🔒 已锁定", f"¥ {locked:,.2f}", delta=pct)
+
+    # waterline reminder
+    exceed = d["exceed_waterline"]
+    if exceed > 0:
+        st.info(f"当前活期 {free:,.2f} 元，超出水位线 {exceed:,.2f} 元，可考虑配置。")
+
+    st.divider()
+
+    # ── 平台分布 & 币种分布 ──
+    col1, col2 = st.columns(2)
+    with col1:
+        st.markdown("**按平台分布**")
+        if d["by_platform"]:
+            platform_sum = sum((p["amount_cny"] for p in d["by_platform"]), Decimal("0"))
+            for p in d["by_platform"]:
+                amt = p["amount_cny"]
+                pct = f"{float(amt / total * 100):.0f}%" if total > 0 else "0%"
+                st.text(f"{p['platform']}：¥ {amt:,.2f} ({pct})")
+            st.caption(f"分项合计：¥ {platform_sum:,.2f}　{'✅ 与总资产一致' if abs(platform_sum - total) < Decimal('0.01') else '⚠️ 与总资产不一致'}")
+        else:
+            st.caption("暂无数据")
+
+    with col2:
+        st.markdown("**按币种分布**")
+        if d["by_currency"]:
+            currency_sum = sum((c["amount_cny"] for c in d["by_currency"]), Decimal("0"))
+            for c in d["by_currency"]:
+                orig = c["amount_orig"]
+                cny = c["amount_cny"]
+                st.text(f"{c['currency']}：{orig:,.2f}（≈ ¥ {cny:,.2f}）")
+            st.caption(f"分项合计：¥ {currency_sum:,.2f}　{'✅ 与总资产一致' if abs(currency_sum - total) < Decimal('0.01') else '⚠️ 与总资产不一致'}")
+        else:
+            st.caption("暂无数据")
 
 # ═══════════════════════════════════════════
 # 账户管理
