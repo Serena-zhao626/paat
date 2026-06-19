@@ -6,9 +6,14 @@ from models import (
     get_all_holdings, get_holding,
     insert_holding, update_holding, delete_holding,
     count_dispositions_for_holding, delete_holding_with_dispositions,
+    get_exchange_rates, upsert_exchange_rate,
+    get_setting, set_setting,
+    export_all_data, import_all_data,
 )
 from decimal import Decimal, InvalidOperation
 from datetime import date
+import json
+import pandas as pd
 
 st.set_page_config(page_title="个人资产追踪", layout="wide")
 init_db()
@@ -454,4 +459,121 @@ with tabs[5]:
 # ── 设置 ──
 with tabs[6]:
     st.subheader("设置")
-    st.info("待实现 — 水位线、汇率、数据导出/导入")
+
+    # ── 活期水位线 ──
+    st.markdown("### 活期水位线")
+    current_waterline = get_setting("waterline", "10000")
+    col_wl, col_wl2 = st.columns([2, 4])
+    with col_wl:
+        waterline = st.text_input("水位线金额 (CNY)", value=current_waterline, help="可自由支配金额超出此值时，首页会提醒")
+    with col_wl2:
+        if st.button("保存水位线"):
+            try:
+                d = Decimal(waterline)
+                if d < 0:
+                    st.error("金额不能为负数")
+                else:
+                    set_setting("waterline", waterline.strip())
+                    st.success(f"水位线已更新为 {waterline} 元")
+            except InvalidOperation:
+                st.error("请输入有效数字")
+
+    st.divider()
+
+    # ── 汇率 ──
+    st.markdown("### 汇率")
+    st.caption("各币种兑人民币汇率，用于总资产换算。")
+
+    rates = get_exchange_rates()
+    rate_map = {r["currency_pair"]: r for r in rates}
+
+    pairs = [("GBP/CNY", "英镑 → 人民币"), ("USD/CNY", "美元 → 人民币"), ("EUR/CNY", "欧元 → 人民币")]
+    for pair, label in pairs:
+        existing = rate_map.get(pair)
+        current_val = existing["rate"] if existing else ""
+        updated = existing["updated_date"] if existing else "未设置"
+
+        col1, col2, col3 = st.columns([2, 1.5, 2.5])
+        with col1:
+            new_rate = st.text_input(f"{label} ({pair})", value=current_val, key=f"rate_{pair}", help=f"上次更新：{updated}")
+        with col2:
+            if st.button("保存", key=f"save_{pair}"):
+                try:
+                    d = Decimal(new_rate)
+                    if d <= 0:
+                        st.error("汇率必须大于 0")
+                    else:
+                        upsert_exchange_rate(pair, new_rate.strip())
+                        st.success(f"{pair} 汇率已更新")
+                        st.rerun()
+                except InvalidOperation:
+                    st.error("请输入有效数字")
+
+    st.divider()
+
+    # ── 数据导出 ──
+    st.markdown("### 数据备份 / 导出")
+
+    col_exp1, col_exp2 = st.columns(2)
+    with col_exp1:
+        all_data = export_all_data()
+        json_str = json.dumps(all_data, ensure_ascii=False, indent=2)
+        st.download_button(
+            label="导出 JSON（完整备份）",
+            data=json_str,
+            file_name=f"backup_{date.today().isoformat()}.json",
+            mime="application/json",
+        )
+    with col_exp2:
+        rows = []
+        for table_name, records in all_data.items():
+            for r in records:
+                row = {"表": table_name}
+                row.update(r)
+                rows.append(row)
+        if rows:
+            df = pd.DataFrame(rows)
+            csv_data = df.to_csv(index=False).encode("utf-8-sig")
+            st.download_button(
+                label="导出 CSV（Excel 查看）",
+                data=csv_data,
+                file_name=f"backup_{date.today().isoformat()}.csv",
+                mime="text/csv",
+            )
+        else:
+            st.caption("暂无数据可导出")
+
+    st.caption("JSON 用于备份恢复；CSV 用于在 Excel 中查看。文件会进浏览器默认下载文件夹，导出后建议手动挪到云盘同步目录。")
+
+    st.divider()
+
+    # ── 数据导入 ──
+    st.markdown("### 数据导入")
+    st.warning("导入将**全量替换**当前所有数据。建议先导出备份。")
+
+    uploaded_file = st.file_uploader("选择 JSON 备份文件", type=["json"], key="import_file")
+    if uploaded_file is not None:
+        try:
+            import_data = json.loads(uploaded_file.read())
+            tables_found = [t for t in import_data if isinstance(import_data[t], list)]
+            total_rows = sum(len(import_data[t]) for t in tables_found)
+            st.info(f"检测到 {len(tables_found)} 个数据表：{', '.join(tables_found)}，共 {total_rows} 条记录。")
+
+            st.session_state._import_data = import_data
+
+            if "import_confirmed" not in st.session_state:
+                st.session_state.import_confirmed = False
+
+            if not st.session_state.import_confirmed:
+                c1, c2 = st.columns([1, 4])
+                if c1.button("确认导入（覆盖当前数据）"):
+                    st.session_state.import_confirmed = True
+                    st.rerun()
+            else:
+                import_all_data(st.session_state._import_data)
+                st.success("数据导入完成")
+                st.session_state.import_confirmed = False
+                st.session_state._import_data = None
+                st.rerun()
+        except Exception as e:
+            st.error(f"导入失败：{e}")

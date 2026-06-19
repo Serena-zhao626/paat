@@ -242,3 +242,83 @@ def delete_holding_with_dispositions(holding_id):
     conn.execute("DELETE FROM holding WHERE id = ?", (holding_id,))
     conn.commit()
     conn.close()
+
+
+# ── Exchange Rates ──
+
+def get_exchange_rates():
+    conn = get_db()
+    rows = conn.execute("SELECT * FROM exchange_rate ORDER BY currency_pair").fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+
+def upsert_exchange_rate(currency_pair, rate):
+    conn = get_db()
+    today = __import__("datetime").date.today().isoformat()
+    conn.execute(
+        "INSERT INTO exchange_rate (currency_pair, rate, updated_date) VALUES (?, ?, ?) "
+        "ON CONFLICT(currency_pair) DO UPDATE SET rate=excluded.rate, updated_date=excluded.updated_date",
+        (currency_pair, rate, today),
+    )
+    conn.commit()
+    conn.close()
+
+
+# ── Settings (key-value) ──
+
+def _ensure_settings_table():
+    conn = get_db()
+    conn.execute("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+    conn.commit()
+    conn.close()
+
+
+def get_setting(key, default=None):
+    _ensure_settings_table()
+    conn = get_db()
+    row = conn.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+    conn.close()
+    return row["value"] if row else default
+
+
+def set_setting(key, value):
+    _ensure_settings_table()
+    conn = get_db()
+    conn.execute(
+        "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        (key, value),
+    )
+    conn.commit()
+    conn.close()
+
+
+# ── Export / Import ──
+
+def export_all_data():
+    conn = get_db()
+    data = {}
+    for table in ["account", "holding", "disposition", "product", "cashflow_event", "exchange_rate", "settings"]:
+        rows = conn.execute(f"SELECT * FROM {table}").fetchall()
+        data[table] = [dict(r) for r in rows]
+    conn.close()
+    return data
+
+
+def import_all_data(data):
+    conn = get_db()
+    conn.execute("PRAGMA foreign_keys = OFF")
+    for table in ["account", "holding", "disposition", "product", "cashflow_event", "exchange_rate", "settings"]:
+        conn.execute(f"DELETE FROM {table}")
+    for table in ["account", "holding", "disposition", "product", "cashflow_event", "exchange_rate", "settings"]:
+        rows = data.get(table, [])
+        if rows:
+            columns = list(rows[0].keys())
+            placeholders = ", ".join(["?" for _ in columns])
+            col_names = ", ".join(columns)
+            for row in rows:
+                values = [row[c] for c in columns]
+                conn.execute(f"INSERT INTO {table} ({col_names}) VALUES ({placeholders})", values)
+    conn.execute("PRAGMA foreign_keys = ON")
+    conn.commit()
+    conn.close()
