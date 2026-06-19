@@ -293,6 +293,62 @@ def set_setting(key, value):
     conn.close()
 
 
+# ── Product CRUD ──
+
+def get_all_products():
+    conn = get_db()
+    rows = conn.execute("SELECT * FROM product ORDER BY entry_date DESC, id DESC").fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+
+def get_product(product_id):
+    conn = get_db()
+    row = conn.execute("SELECT * FROM product WHERE id = ?", (product_id,)).fetchone()
+    conn.close()
+    return dict(row) if row else None
+
+
+def insert_product(name, issuer, product_type, risk_level, term_days,
+                   expected_annual_return, expected_return_min, expected_return_max,
+                   capital_protected, min_purchase, entry_date, still_available):
+    conn = get_db()
+    conn.execute(
+        "INSERT INTO product (name, issuer, product_type, risk_level, term_days, "
+        "expected_annual_return, expected_return_min, expected_return_max, "
+        "capital_protected, min_purchase, entry_date, still_available) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (name, issuer, product_type, risk_level, term_days,
+         expected_annual_return, expected_return_min, expected_return_max,
+         capital_protected, min_purchase, entry_date, still_available),
+    )
+    conn.commit()
+    conn.close()
+
+
+def update_product(product_id, name, issuer, product_type, risk_level, term_days,
+                   expected_annual_return, expected_return_min, expected_return_max,
+                   capital_protected, min_purchase, entry_date, still_available):
+    conn = get_db()
+    conn.execute(
+        "UPDATE product SET name=?, issuer=?, product_type=?, risk_level=?, term_days=?, "
+        "expected_annual_return=?, expected_return_min=?, expected_return_max=?, "
+        "capital_protected=?, min_purchase=?, entry_date=?, still_available=? WHERE id=?",
+        (name, issuer, product_type, risk_level, term_days,
+         expected_annual_return, expected_return_min, expected_return_max,
+         capital_protected, min_purchase, entry_date, still_available, product_id),
+    )
+    conn.commit()
+    conn.close()
+
+
+def delete_product(product_id):
+    conn = get_db()
+    conn.execute("DELETE FROM product WHERE id = ?", (product_id,))
+    conn.commit()
+    conn.close()
+
+
 # ── Export / Import ──
 
 def export_all_data():

@@ -10,9 +10,11 @@ from models import (
     get_setting, set_setting,
     export_all_data, import_all_data,
     get_dashboard_data,
+    get_all_products, get_product,
+    insert_product, update_product, delete_product,
 )
 from decimal import Decimal, InvalidOperation
-from datetime import date
+from datetime import date, timedelta
 import json
 import pandas as pd
 
@@ -291,10 +293,24 @@ with tabs[2]:
             h = get_holding(st.session_state.hold_edit_id)
         else:
             h = None
+
+        prefill = None
+        if mode == "add" and st.session_state.get("prefill_product_id"):
+            prefill = get_product(st.session_state.pop("prefill_product_id"))
+
+        def dv(field, fallback=""):
+            if h:
+                return h.get(field, fallback)
+            if prefill:
+                return prefill.get(field, fallback)
+            return fallback
+
         locked = h is not None and h["status"] == "已处置"
 
         with st.form("holding_form"):
             st.markdown("**新增持仓**" if mode == "add" else "**编辑持仓**")
+            if prefill:
+                st.info(f"基于产品目录「{prefill['name']}」预填关键字段，请确认并补充。")
             if locked:
                 st.warning("该持仓已处置，仅可编辑「买入原因」字段，其余字段已锁定。")
 
@@ -307,45 +323,64 @@ with tabs[2]:
             account_label = st.selectbox("所属账户 *", list(account_options.keys()), index=list(account_options.keys()).index(current_label), disabled=locked)
             account_id = account_options[account_label]
 
-            product_name = st.text_input("产品名 *", value=h["product_name"] if h else "", disabled=locked)
+            product_name = st.text_input("产品名 *", value=dv("name", ""), disabled=locked)
 
             col1, col2 = st.columns(2)
             with col1:
-                idx_t = HOLDING_TYPES.index(h["holding_type"]) if h else 0
+                pref_type = prefill["product_type"] if prefill and prefill["product_type"] != "场外公募基金" else None
+                if h:
+                    cur_type = h["holding_type"]
+                elif pref_type:
+                    cur_type = pref_type
+                else:
+                    cur_type = HOLDING_TYPES[0]
+                idx_t = HOLDING_TYPES.index(cur_type) if cur_type in HOLDING_TYPES else 0
                 holding_type = st.selectbox("持仓类型 *", HOLDING_TYPES, index=idx_t, disabled=locked)
             with col2:
                 idx_c = CURRENCIES.index(h["currency"]) if h else 0
                 currency = st.selectbox("币种 *", CURRENCIES, index=idx_c, disabled=locked)
 
-            principal = st.text_input("本金 *", value=h["principal"] if h else "", disabled=locked, help="现金管理类填当前余额（≈市值）")
+            principal = st.text_input("本金 *", value=dv("principal"), disabled=locked, help="现金管理类填当前余额（≈市值）")
 
             col_a, col_b = st.columns(2)
             with col_a:
                 expected_annual_return = st.text_input(
                     "预期年化 (%) *",
-                    value=h["expected_annual_return"] if h and h["expected_annual_return"] else "",
+                    value=dv("expected_annual_return"),
                     disabled=locked,
                     help="定期理财填具体值，结构性存款填中位数，现金管理填最新七日年化。填数字即可，不用加 %。",
                 )
             with col_b:
-                idx_r = RISK_LEVELS.index(h["risk_level"]) if h and h["risk_level"] else 0
+                pref_risk = prefill["risk_level"] if prefill else None
+                if h and h["risk_level"]:
+                    cur_risk = h["risk_level"]
+                elif pref_risk:
+                    cur_risk = pref_risk
+                else:
+                    cur_risk = RISK_LEVELS[0]
+                idx_r = RISK_LEVELS.index(cur_risk)
                 risk_level = st.selectbox("风险等级", RISK_LEVELS, index=idx_r, disabled=locked)
 
             st.caption("预期收益区间（仅结构性存款填写，其他类型留空）")
             col_min, col_max = st.columns(2)
             with col_min:
-                exp_min = st.text_input("下限 (%)", value=h["expected_return_min"] if h and h["expected_return_min"] else "", disabled=locked)
+                exp_min = st.text_input("下限 (%)", value=dv("expected_return_min"), disabled=locked)
             with col_max:
-                exp_max = st.text_input("上限 (%)", value=h["expected_return_max"] if h and h["expected_return_max"] else "", disabled=locked)
+                exp_max = st.text_input("上限 (%)", value=dv("expected_return_max"), disabled=locked)
 
             col_d1, col_d2 = st.columns(2)
             with col_d1:
                 start_date = st.date_input("起息日 *", value=date.fromisoformat(h["start_date"]) if h and h["start_date"] else date.today(), disabled=locked)
             with col_d2:
-                end_date_val = date.fromisoformat(h["end_date"]) if h and h["end_date"] else None
+                if h and h["end_date"]:
+                    end_date_val = date.fromisoformat(h["end_date"])
+                elif prefill:
+                    end_date_val = start_date + timedelta(days=prefill["term_days"])
+                else:
+                    end_date_val = None
                 end_date = st.date_input("到期日", value=end_date_val, disabled=locked, help="现金管理类留空（无固定到期日）")
 
-            reason = st.text_input("买入原因", value=h["reason"] if h and h["reason"] else "", help="一行文字，如'比同期定期高0.5%，保本'")
+            reason = st.text_input("买入原因", value=dv("reason", ""), help="一行文字，如'比同期定期高0.5%，保本'")
 
             col_save, col_cancel = st.columns([1, 4])
             with col_save:
@@ -584,7 +619,212 @@ with tabs[3]:
 # ── 产品目录 ──
 with tabs[4]:
     st.subheader("产品目录")
-    st.info("待实现 — 产品列表、新增、编辑、删除、自动预填")
+
+    if "prod_form_mode" not in st.session_state:
+        st.session_state.prod_form_mode = None
+    if "prod_edit_id" not in st.session_state:
+        st.session_state.prod_edit_id = None
+    if "prod_confirm_del" not in st.session_state:
+        st.session_state.prod_confirm_del = None
+
+    PRODUCT_TYPES = HOLDING_TYPES + ["场外公募基金"]
+    CAPITAL_OPTIONS = ["是", "否"]
+
+    def show_product_form(mode):
+        if mode == "edit" and st.session_state.prod_edit_id:
+            p = get_product(st.session_state.prod_edit_id)
+        else:
+            p = None
+
+        with st.form("product_form"):
+            st.markdown("**新增产品**" if mode == "add" else "**编辑产品**")
+            name = st.text_input("产品名 *", value=p["name"] if p else "")
+
+            issuer_options = PLATFORMS + ["其他（手动输入）"]
+            existing_issuer = p["issuer"] if p else ""
+            if existing_issuer and existing_issuer in PLATFORMS:
+                idx_i = PLATFORMS.index(existing_issuer)
+            else:
+                idx_i = len(PLATFORMS)
+            issuer_select = st.selectbox("发行方/平台 *", issuer_options, index=idx_i)
+            if issuer_select == "其他（手动输入）":
+                issuer_value = st.text_input("输入发行方名称", value=existing_issuer if existing_issuer not in PLATFORMS else "")
+            else:
+                issuer_value = issuer_select
+
+            col1, col2, col3 = st.columns(3)
+            with col1:
+                idx_t = PRODUCT_TYPES.index(p["product_type"]) if p else 0
+                product_type = st.selectbox("产品类型 *", PRODUCT_TYPES, index=idx_t)
+            with col2:
+                idx_r = RISK_LEVELS.index(p["risk_level"]) if p else 0
+                risk_level = st.selectbox("风险等级 *", RISK_LEVELS, index=idx_r)
+            with col3:
+                term_days = st.number_input("期限（天）*", min_value=1, max_value=3650, value=p["term_days"] if p else 365)
+
+            col_a, col_b, col_c = st.columns(3)
+            with col_a:
+                expected_annual_return = st.text_input("预期年化 (%)", value=p["expected_annual_return"] if p and p["expected_annual_return"] else "", help="填数字即可，不用加 %")
+            with col_b:
+                capital_protected = st.selectbox("保本 *", CAPITAL_OPTIONS, index=0 if (p and p["capital_protected"]) else 1)
+            with col_c:
+                still_available = st.selectbox("是否仍可购买 *", CAPITAL_OPTIONS, index=0 if (p and p["still_available"]) else 1)
+
+            st.caption("预期收益区间（仅结构性存款填写，其他类型留空）")
+            col_min, col_max = st.columns(2)
+            with col_min:
+                exp_min = st.text_input("下限 (%)", value=p["expected_return_min"] if p and p["expected_return_min"] else "")
+            with col_max:
+                exp_max = st.text_input("上限 (%)", value=p["expected_return_max"] if p and p["expected_return_max"] else "")
+
+            col_m1, col_m2 = st.columns(2)
+            with col_m1:
+                min_purchase = st.text_input("起购金额", value=p["min_purchase"] if p and p["min_purchase"] else "", help="如 10000")
+            with col_m2:
+                entry_date = st.date_input("数据录入日期 *", value=date.fromisoformat(p["entry_date"]) if p and p["entry_date"] else date.today())
+
+            col_save, col_cancel = st.columns([1, 4])
+            with col_save:
+                submitted = st.form_submit_button("保存")
+            with col_cancel:
+                cancelled = st.form_submit_button("取消")
+
+            if submitted:
+                errors = []
+                if not name.strip():
+                    errors.append("产品名不能为空")
+                if not issuer_value.strip():
+                    errors.append("发行方不能为空")
+                if expected_annual_return.strip():
+                    try:
+                        Decimal(expected_annual_return)
+                    except InvalidOperation:
+                        errors.append("预期年化格式不正确")
+                if errors:
+                    for e in errors:
+                        st.error(e)
+                    st.stop()
+
+                params = {
+                    "name": name.strip(),
+                    "issuer": issuer_value.strip(),
+                    "product_type": product_type,
+                    "risk_level": risk_level,
+                    "term_days": term_days,
+                    "expected_annual_return": expected_annual_return.strip() or None,
+                    "expected_return_min": exp_min.strip() or None,
+                    "expected_return_max": exp_max.strip() or None,
+                    "capital_protected": 1 if capital_protected == "是" else 0,
+                    "min_purchase": min_purchase.strip() or None,
+                    "entry_date": entry_date.isoformat(),
+                    "still_available": 1 if still_available == "是" else 0,
+                }
+
+                if mode == "add":
+                    insert_product(**params)
+                    st.success(f"已新增产品「{name}」")
+                else:
+                    update_product(st.session_state.prod_edit_id, **params)
+                    st.success(f"已更新产品「{name}」")
+                st.session_state.prod_form_mode = None
+                st.session_state.prod_edit_id = None
+                st.rerun()
+
+            if cancelled:
+                st.session_state.prod_form_mode = None
+                st.session_state.prod_edit_id = None
+                st.rerun()
+
+    def show_product_delete(prod_id):
+        p = get_product(prod_id)
+        if not p:
+            st.session_state.prod_confirm_del = None
+            st.rerun()
+        st.warning(f"确认删除产品「{p['name']}」？")
+        st.caption("已创建的持仓不受影响（相关字段在创建时已复制到持仓）。")
+        c1, c2, c3 = st.columns([1, 1, 4])
+        if c1.button("确认删除", key="confirm_prod_del"):
+            delete_product(prod_id)
+            st.success(f"已删除产品「{p['name']}」")
+            st.session_state.prod_confirm_del = None
+            st.rerun()
+        if c2.button("取消", key="cancel_prod_del"):
+            st.session_state.prod_confirm_del = None
+            st.rerun()
+
+    # main flow
+    if st.session_state.prod_form_mode is None and st.session_state.prod_confirm_del is None:
+        if st.button("＋ 新增产品"):
+            st.session_state.prod_form_mode = "add"
+            st.rerun()
+
+    if st.session_state.prod_form_mode in ("add", "edit"):
+        show_product_form(st.session_state.prod_form_mode)
+
+    if st.session_state.prod_confirm_del is not None:
+        show_product_delete(st.session_state.prod_confirm_del)
+
+    if st.session_state.prod_form_mode is None and st.session_state.prod_confirm_del is None:
+        # filters
+        products = get_all_products()
+        if products:
+            cf1, cf2, cf3 = st.columns(3)
+            with cf1:
+                type_filter = st.selectbox("类型筛选", ["全部"] + PRODUCT_TYPES, key="prod_type_filter")
+            with cf2:
+                risk_filter = st.selectbox("风险筛选", ["全部"] + RISK_LEVELS, key="prod_risk_filter")
+            with cf3:
+                avail_filter = st.selectbox("可购买筛选", ["全部", "仍可购买", "已下架"], key="prod_avail_filter")
+
+            if type_filter != "全部":
+                products = [p for p in products if p["product_type"] == type_filter]
+            if risk_filter != "全部":
+                products = [p for p in products if p["risk_level"] == risk_filter]
+            if avail_filter == "仍可购买":
+                products = [p for p in products if p["still_available"]]
+            elif avail_filter == "已下架":
+                products = [p for p in products if not p["still_available"]]
+
+            st.caption(f"共 {len(products)} 条记录")
+
+            hdr = st.columns([2, 1.5, 1.5, 0.8, 0.8, 1, 0.8, 0.8, 0.8, 1])
+            hdr[0].markdown("**产品名**")
+            hdr[1].markdown("**发行方**")
+            hdr[2].markdown("**类型**")
+            hdr[3].markdown("**风险**")
+            hdr[4].markdown("**期限**")
+            hdr[5].markdown("**年化**")
+            hdr[6].markdown("**保本**")
+            hdr[7].markdown("**可购**")
+            hdr[8].markdown("**编辑**")
+            hdr[9].markdown("**操作**")
+            st.divider()
+            for p in products:
+                row = st.columns([2, 1.5, 1.5, 0.8, 0.8, 1, 0.8, 0.8, 0.8, 1])
+                row[0].write(p["name"])
+                row[1].write(p["issuer"])
+                row[2].write(p["product_type"])
+                row[3].write(p["risk_level"])
+                row[4].write(f"{p['term_days']}天")
+                row[5].write(p["expected_annual_return"] or "—")
+                row[6].write("✅" if p["capital_protected"] else "—")
+                row[7].write("✅" if p["still_available"] else "已下架")
+                if row[8].button("✏️", key=f"pedit_{p['id']}"):
+                    st.session_state.prod_form_mode = "edit"
+                    st.session_state.prod_edit_id = p["id"]
+                    st.rerun()
+                if p["still_available"]:
+                    if row[9].button("创建持仓", key=f"pcreate_{p['id']}"):
+                        st.session_state.hold_form_mode = "add"
+                        st.session_state.hold_edit_id = None
+                        st.session_state.prefill_product_id = p["id"]
+                        st.success(f"已预填产品「{p['name']}」的数据，请切换到「持仓」标签页完成录入。")
+                else:
+                    if row[9].button("🗑", key=f"pdel_{p['id']}"):
+                        st.session_state.prod_confirm_del = p["id"]
+                        st.rerun()
+        else:
+            st.info("暂无产品，点击上方「＋ 新增产品」开始录入。在银行 App 看到想买的产品时，花 30 秒录进来。")
 
 # ── 现金流 ──
 with tabs[5]:
