@@ -90,10 +90,13 @@ def init_db():
             name TEXT NOT NULL,
             amount TEXT NOT NULL,
             currency TEXT NOT NULL CHECK(currency IN ('CNY','GBP','USD','EUR')),
+            account_id INTEGER,
+            notes TEXT,
             is_recurring INTEGER NOT NULL DEFAULT 0,
             cycle TEXT,
             event_date TEXT NOT NULL,
-            created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+            created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+            FOREIGN KEY (account_id) REFERENCES account(id)
         );
 
         CREATE TABLE IF NOT EXISTS exchange_rate (
@@ -103,6 +106,12 @@ def init_db():
             updated_date TEXT NOT NULL
         );
     """)
+    # Migration: add columns that may not exist in older databases
+    for col, defn in [("account_id", "INTEGER REFERENCES account(id)"), ("notes", "TEXT")]:
+        try:
+            conn.execute(f"ALTER TABLE cashflow_event ADD COLUMN {col} {defn}")
+        except sqlite3.OperationalError:
+            pass
     conn.commit()
     conn.close()
 
@@ -345,6 +354,71 @@ def update_product(product_id, name, issuer, product_type, risk_level, term_days
 def delete_product(product_id):
     conn = get_db()
     conn.execute("DELETE FROM product WHERE id = ?", (product_id,))
+    conn.commit()
+    conn.close()
+
+
+# ── Cashflow CRUD ──
+
+def _adjust_balance(conn, account_id, amount_str, is_add):
+    if not account_id:
+        return
+    from decimal import Decimal
+    cur = conn.execute("SELECT balance FROM account WHERE id = ?", (account_id,)).fetchone()
+    if cur:
+        new_bal = Decimal(cur["balance"]) + Decimal(amount_str) if is_add else Decimal(cur["balance"]) - Decimal(amount_str)
+        conn.execute("UPDATE account SET balance=?, updated_at=datetime('now','localtime') WHERE id=?", (str(new_bal), account_id))
+
+
+def get_all_cashflow_events():
+    conn = get_db()
+    rows = conn.execute(
+        "SELECT c.*, a.name AS account_name FROM cashflow_event c LEFT JOIN account a ON c.account_id = a.id ORDER BY c.event_date DESC, c.id DESC"
+    ).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+
+def get_cashflow_event(event_id):
+    conn = get_db()
+    row = conn.execute("SELECT * FROM cashflow_event WHERE id = ?", (event_id,)).fetchone()
+    conn.close()
+    return dict(row) if row else None
+
+
+def insert_cashflow_event(event_type, name, amount, currency, account_id, notes, is_recurring, cycle, event_date):
+    conn = get_db()
+    conn.execute(
+        "INSERT INTO cashflow_event (event_type, name, amount, currency, account_id, notes, is_recurring, cycle, event_date) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (event_type, name, amount, currency, account_id, notes, is_recurring, cycle, event_date),
+    )
+    _adjust_balance(conn, account_id, amount, event_type == "收入")
+    conn.commit()
+    conn.close()
+
+
+def update_cashflow_event(event_id, event_type, name, amount, currency, account_id, notes, is_recurring, cycle, event_date):
+    conn = get_db()
+    old = conn.execute("SELECT * FROM cashflow_event WHERE id = ?", (event_id,)).fetchone()
+    if old:
+        _adjust_balance(conn, old["account_id"], old["amount"], old["event_type"] != "收入")
+        _adjust_balance(conn, account_id, amount, event_type == "收入")
+    conn.execute(
+        "UPDATE cashflow_event SET event_type=?, name=?, amount=?, currency=?, account_id=?, "
+        "notes=?, is_recurring=?, cycle=?, event_date=? WHERE id=?",
+        (event_type, name, amount, currency, account_id, notes, is_recurring, cycle, event_date, event_id),
+    )
+    conn.commit()
+    conn.close()
+
+
+def delete_cashflow_event(event_id):
+    conn = get_db()
+    old = conn.execute("SELECT * FROM cashflow_event WHERE id = ?", (event_id,)).fetchone()
+    if old:
+        _adjust_balance(conn, old["account_id"], old["amount"], old["event_type"] != "收入")
+    conn.execute("DELETE FROM cashflow_event WHERE id = ?", (event_id,))
     conn.commit()
     conn.close()
 
