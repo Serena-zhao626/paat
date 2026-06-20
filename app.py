@@ -259,16 +259,20 @@ with tabs[1]:
                 st.session_state.acct_confirm_del = None
                 st.rerun()
 
-    if st.session_state.acct_form_mode is None:
-        if st.button("＋ 新增账户"):
-            st.session_state.acct_form_mode = "add"
-            st.rerun()
+    if st.session_state.acct_form_mode == "add":
+        with st.expander("＋ 新增账户", expanded=True):
+            show_account_form("add")
+    elif st.session_state.acct_form_mode is None and st.session_state.acct_confirm_del is None:
+        with st.expander("＋ 新增账户"):
+            show_account_form("add")
 
-    if st.session_state.acct_form_mode in ("add", "edit"):
-        show_account_form(st.session_state.acct_form_mode)
+    if st.session_state.acct_form_mode == "edit":
+        with st.expander("✏️ 编辑账户", expanded=True):
+            show_account_form("edit")
 
     if st.session_state.acct_confirm_del is not None:
-        show_delete_confirm(st.session_state.acct_confirm_del)
+        with st.expander("🗑 删除账户", expanded=True):
+            show_delete_confirm(st.session_state.acct_confirm_del)
 
     if st.session_state.acct_form_mode is None and st.session_state.acct_confirm_del is None:
         accounts = get_all_accounts()
@@ -513,22 +517,28 @@ with tabs[1]:
     # main flow
     accounts_exist = len(get_all_accounts()) > 0
 
-    if st.session_state.hold_form_mode is None and st.session_state.hold_confirm_del is None:
-        if accounts_exist and st.button("＋ 新增持仓"):
-            st.session_state.hold_form_mode = "add"
-            st.rerun()
-
-    if st.session_state.hold_form_mode in ("add", "edit"):
+    # Add form: collapsed expander (only when accounts exist)
+    if st.session_state.hold_form_mode == "add":
         if not get_all_accounts():
             st.error("请先在「账户」标签页创建至少一个账户，再录入持仓。")
             if st.button("返回"):
                 st.session_state.hold_form_mode = None
                 st.rerun()
         else:
-            show_holding_form(st.session_state.hold_form_mode)
+            with st.expander("＋ 新增持仓", expanded=True):
+                show_holding_form("add")
+    elif st.session_state.hold_form_mode is None and st.session_state.hold_confirm_del is None and accounts_exist:
+        with st.expander("＋ 新增持仓"):
+            show_holding_form("add")
+
+    # Edit form: expanded when triggered
+    if st.session_state.hold_form_mode == "edit":
+        with st.expander("✏️ 编辑持仓", expanded=True):
+            show_holding_form("edit")
 
     if st.session_state.hold_confirm_del is not None:
-        show_holding_delete_confirm(st.session_state.hold_confirm_del)
+        with st.expander("🗑 删除持仓", expanded=True):
+            show_holding_delete_confirm(st.session_state.hold_confirm_del)
 
     if st.session_state.hold_form_mode is None and st.session_state.hold_confirm_del is None:
         if not accounts_exist:
@@ -585,60 +595,60 @@ with tabs[1]:
         h = get_holding(st.session_state.disp_prefill_holding)
         if h and h["status"] in ("已到期", "提前赎回"):
             st.divider()
-            st.markdown("### 💰 处置持仓")
-            with st.form("hold_inline_disp_form"):
+            with st.expander("💰 处置持仓", expanded=True):
                 st.info(f"**{h['product_name']}**　|　本金 {h['principal']} {h['currency']}　|　预期年化 {h['expected_annual_return'] or '—'}%　|　起息 {h['start_date']}　|　到期 {h['end_date'] or '—'}")
-                dt = st.selectbox("处置方式 *", DISPOSITION_TYPES, key="hold_inline_dt")
-                ra = None
-                if dt == "部分赎回":
-                    ra = st.text_input("本次赎回金额 *", key="hold_inline_ra")
-                col_a, col_b = st.columns(2)
-                with col_a:
-                    aa = st.text_input("实际到手金额 *", key="hold_inline_aa")
-                with col_b:
-                    dd = st.date_input("处置日期 *", value=date.today(), key="hold_inline_dd")
-                nt = st.text_input("备注", key="hold_inline_nt")
-                c_save, c_cancel = st.columns([1, 4])
-                with c_save:
-                    sub = st.form_submit_button("保存处置")
-                with c_cancel:
-                    canc = st.form_submit_button("取消")
-                if sub:
-                    errs = []
-                    if not aa.strip():
-                        errs.append("实际到手金额不能为空")
-                    else:
-                        try:
-                            Decimal(aa)
-                        except InvalidOperation:
-                            errs.append("实际到手金额格式不正确")
+                with st.form("hold_inline_disp_form"):
+                    dt = st.selectbox("处置方式 *", DISPOSITION_TYPES, key="hold_inline_dt")
+                    ra = None
                     if dt == "部分赎回":
-                        if not ra or not ra.strip():
-                            errs.append("部分赎回需填写本次赎回金额")
+                        ra = st.text_input("本次赎回金额 *", key="hold_inline_ra")
+                    col_a, col_b = st.columns(2)
+                    with col_a:
+                        aa = st.text_input("实际到手金额 *", key="hold_inline_aa")
+                    with col_b:
+                        dd = st.date_input("处置日期 *", value=date.today(), key="hold_inline_dd")
+                    nt = st.text_input("备注", key="hold_inline_nt")
+                    c_save, c_cancel = st.columns([1, 4])
+                    with c_save:
+                        sub = st.form_submit_button("保存处置")
+                    with c_cancel:
+                        canc = st.form_submit_button("取消")
+                    if sub:
+                        errs = []
+                        if not aa.strip():
+                            errs.append("实际到手金额不能为空")
                         else:
                             try:
-                                Decimal(ra)
+                                Decimal(aa)
                             except InvalidOperation:
-                                errs.append("赎回金额格式不正确")
-                    if errs:
-                        for e in errs:
-                            st.error(e)
-                        st.stop()
-                    try:
-                        insert_disposition(st.session_state.disp_prefill_holding, dt, aa.strip(), nt, dd.isoformat(), redeem_amount=ra.strip() if ra else None)
-                        st.success("处置完成，收益已自动计算。")
-                    except ValueError as e:
-                        st.error(str(e))
-                        st.stop()
-                    st.session_state.disp_prefill_holding = None
-                    st.session_state.disp_form_mode = None
-                    st.session_state.disp_trigger_tab = None
-                    st.rerun()
-                if canc:
-                    st.session_state.disp_prefill_holding = None
-                    st.session_state.disp_form_mode = None
-                    st.session_state.disp_trigger_tab = None
-                    st.rerun()
+                                errs.append("实际到手金额格式不正确")
+                        if dt == "部分赎回":
+                            if not ra or not ra.strip():
+                                errs.append("部分赎回需填写本次赎回金额")
+                            else:
+                                try:
+                                    Decimal(ra)
+                                except InvalidOperation:
+                                    errs.append("赎回金额格式不正确")
+                        if errs:
+                            for e in errs:
+                                st.error(e)
+                            st.stop()
+                        try:
+                            insert_disposition(st.session_state.disp_prefill_holding, dt, aa.strip(), nt, dd.isoformat(), redeem_amount=ra.strip() if ra else None)
+                            st.success("处置完成，收益已自动计算。")
+                        except ValueError as e:
+                            st.error(str(e))
+                            st.stop()
+                        st.session_state.disp_prefill_holding = None
+                        st.session_state.disp_form_mode = None
+                        st.session_state.disp_trigger_tab = None
+                        st.rerun()
+                    if canc:
+                        st.session_state.disp_prefill_holding = None
+                        st.session_state.disp_form_mode = None
+                        st.session_state.disp_trigger_tab = None
+                        st.rerun()
 
 # ── 日历 ──
 with tabs[2]:
@@ -783,60 +793,60 @@ with tabs[2]:
         h = get_holding(st.session_state.disp_prefill_holding)
         if h and h["status"] in ("已到期", "提前赎回"):
             st.divider()
-            st.markdown("### 💰 处置持仓")
-            with st.form("cal_inline_disp_form"):
+            with st.expander("💰 处置持仓", expanded=True):
                 st.info(f"**{h['product_name']}**　|　本金 {h['principal']} {h['currency']}　|　预期年化 {h['expected_annual_return'] or '—'}%　|　起息 {h['start_date']}　|　到期 {h['end_date'] or '—'}")
-                dt = st.selectbox("处置方式 *", DISPOSITION_TYPES, key="cal_inline_dt")
-                ra = None
-                if dt == "部分赎回":
-                    ra = st.text_input("本次赎回金额 *", key="cal_inline_ra")
-                col_a, col_b = st.columns(2)
-                with col_a:
-                    aa = st.text_input("实际到手金额 *", key="cal_inline_aa")
-                with col_b:
-                    dd = st.date_input("处置日期 *", value=date.today(), key="cal_inline_dd")
-                nt = st.text_input("备注", key="cal_inline_nt")
-                c_save, c_cancel = st.columns([1, 4])
-                with c_save:
-                    sub = st.form_submit_button("保存处置")
-                with c_cancel:
-                    canc = st.form_submit_button("取消")
-                if sub:
-                    errs = []
-                    if not aa.strip():
-                        errs.append("实际到手金额不能为空")
-                    else:
-                        try:
-                            Decimal(aa)
-                        except InvalidOperation:
-                            errs.append("实际到手金额格式不正确")
+                with st.form("cal_inline_disp_form"):
+                    dt = st.selectbox("处置方式 *", DISPOSITION_TYPES, key="cal_inline_dt")
+                    ra = None
                     if dt == "部分赎回":
-                        if not ra or not ra.strip():
-                            errs.append("部分赎回需填写本次赎回金额")
+                        ra = st.text_input("本次赎回金额 *", key="cal_inline_ra")
+                    col_a, col_b = st.columns(2)
+                    with col_a:
+                        aa = st.text_input("实际到手金额 *", key="cal_inline_aa")
+                    with col_b:
+                        dd = st.date_input("处置日期 *", value=date.today(), key="cal_inline_dd")
+                    nt = st.text_input("备注", key="cal_inline_nt")
+                    c_save, c_cancel = st.columns([1, 4])
+                    with c_save:
+                        sub = st.form_submit_button("保存处置")
+                    with c_cancel:
+                        canc = st.form_submit_button("取消")
+                    if sub:
+                        errs = []
+                        if not aa.strip():
+                            errs.append("实际到手金额不能为空")
                         else:
                             try:
-                                Decimal(ra)
+                                Decimal(aa)
                             except InvalidOperation:
-                                errs.append("赎回金额格式不正确")
-                    if errs:
-                        for e in errs:
-                            st.error(e)
-                        st.stop()
-                    try:
-                        insert_disposition(st.session_state.disp_prefill_holding, dt, aa.strip(), nt, dd.isoformat(), redeem_amount=ra.strip() if ra else None)
-                        st.success("处置完成，收益已自动计算。")
-                    except ValueError as e:
-                        st.error(str(e))
-                        st.stop()
-                    st.session_state.disp_prefill_holding = None
-                    st.session_state.disp_form_mode = None
-                    st.session_state.disp_trigger_tab = None
-                    st.rerun()
-                if canc:
-                    st.session_state.disp_prefill_holding = None
-                    st.session_state.disp_form_mode = None
-                    st.session_state.disp_trigger_tab = None
-                    st.rerun()
+                                errs.append("实际到手金额格式不正确")
+                        if dt == "部分赎回":
+                            if not ra or not ra.strip():
+                                errs.append("部分赎回需填写本次赎回金额")
+                            else:
+                                try:
+                                    Decimal(ra)
+                                except InvalidOperation:
+                                    errs.append("赎回金额格式不正确")
+                        if errs:
+                            for e in errs:
+                                st.error(e)
+                            st.stop()
+                        try:
+                            insert_disposition(st.session_state.disp_prefill_holding, dt, aa.strip(), nt, dd.isoformat(), redeem_amount=ra.strip() if ra else None)
+                            st.success("处置完成，收益已自动计算。")
+                        except ValueError as e:
+                            st.error(str(e))
+                            st.stop()
+                        st.session_state.disp_prefill_holding = None
+                        st.session_state.disp_form_mode = None
+                        st.session_state.disp_trigger_tab = None
+                        st.rerun()
+                    if canc:
+                        st.session_state.disp_prefill_holding = None
+                        st.session_state.disp_form_mode = None
+                        st.session_state.disp_trigger_tab = None
+                        st.rerun()
 
 # ── 记录 ──
 with tabs[3]:
@@ -974,19 +984,24 @@ with tabs[3]:
         st.session_state.disp_form_mode = "add"
         st.rerun()
 
-    if st.session_state.disp_form_mode is None and st.session_state.disp_confirm_del is None:
-        eligible_count = sum(1 for h_ in get_all_holdings() if h_["status"] != "已处置")
-        if eligible_count > 0 and st.button("＋ 新增处置"):
-            st.session_state.disp_form_mode = "add"
-            st.session_state.disp_prefill_holding = None
-            st.session_state.disp_trigger_tab = "disposition"
-            st.rerun()
+    eligible_count = sum(1 for h_ in get_all_holdings() if h_["status"] != "已处置")
 
-    if st.session_state.disp_form_mode in ("add", "edit"):
-        show_disposition_form(st.session_state.disp_form_mode)
+    # Add form: collapsed expander (only when eligible holdings exist)
+    if st.session_state.disp_form_mode == "add":
+        with st.expander("＋ 新增处置", expanded=True):
+            show_disposition_form("add")
+    elif st.session_state.disp_form_mode is None and st.session_state.disp_confirm_del is None and eligible_count > 0:
+        with st.expander("＋ 新增处置"):
+            show_disposition_form("add")
+
+    # Edit form: expanded when triggered
+    if st.session_state.disp_form_mode == "edit":
+        with st.expander("✏️ 编辑处置", expanded=True):
+            show_disposition_form("edit")
 
     if st.session_state.disp_confirm_del is not None:
-        show_disp_delete(st.session_state.disp_confirm_del)
+        with st.expander("🗑 删除处置记录", expanded=True):
+            show_disp_delete(st.session_state.disp_confirm_del)
 
     if st.session_state.disp_form_mode is None and st.session_state.disp_confirm_del is None:
         dispositions = get_all_dispositions()
@@ -1173,16 +1188,22 @@ with tabs[4]:
             st.rerun()
 
     # main flow
-    if st.session_state.prod_form_mode is None and st.session_state.prod_confirm_del is None:
-        if st.button("＋ 新增产品"):
-            st.session_state.prod_form_mode = "add"
-            st.rerun()
+    # Add form: collapsed expander
+    if st.session_state.prod_form_mode == "add":
+        with st.expander("＋ 新增产品", expanded=True):
+            show_product_form("add")
+    elif st.session_state.prod_form_mode is None and st.session_state.prod_confirm_del is None:
+        with st.expander("＋ 新增产品"):
+            show_product_form("add")
 
-    if st.session_state.prod_form_mode in ("add", "edit"):
-        show_product_form(st.session_state.prod_form_mode)
+    # Edit form: expanded when triggered
+    if st.session_state.prod_form_mode == "edit":
+        with st.expander("✏️ 编辑产品", expanded=True):
+            show_product_form("edit")
 
     if st.session_state.prod_confirm_del is not None:
-        show_product_delete(st.session_state.prod_confirm_del)
+        with st.expander("🗑 删除产品", expanded=True):
+            show_product_delete(st.session_state.prod_confirm_del)
 
     if st.session_state.prod_form_mode is None and st.session_state.prod_confirm_del is None:
         # filters
@@ -1384,20 +1405,27 @@ with tabs[3]:
 
     # main flow
     accounts_exist = len(get_all_accounts()) > 0
-    if st.session_state.cf_form_mode is None and st.session_state.cf_confirm_del is None:
-        if accounts_exist and st.button("＋ 新增记录"):
-            st.session_state.cf_form_mode = "add"
-            st.rerun()
 
-    if st.session_state.cf_form_mode in ("add", "edit"):
+    # Add form: collapsed expander (only when accounts exist)
+    if st.session_state.cf_form_mode == "add":
         if not accounts_exist:
             st.error("请先创建账户")
             st.session_state.cf_form_mode = None
         else:
-            show_cf_form(st.session_state.cf_form_mode)
+            with st.expander("＋ 新增记录", expanded=True):
+                show_cf_form("add")
+    elif st.session_state.cf_form_mode is None and st.session_state.cf_confirm_del is None and accounts_exist:
+        with st.expander("＋ 新增记录"):
+            show_cf_form("add")
+
+    # Edit form: expanded when triggered
+    if st.session_state.cf_form_mode == "edit":
+        with st.expander("✏️ 编辑记录", expanded=True):
+            show_cf_form("edit")
 
     if st.session_state.cf_confirm_del is not None:
-        show_cf_delete(st.session_state.cf_confirm_del)
+        with st.expander("🗑 删除记录", expanded=True):
+            show_cf_delete(st.session_state.cf_confirm_del)
 
     if st.session_state.cf_form_mode is None and st.session_state.cf_confirm_del is None:
         if not accounts_exist:
@@ -1441,151 +1469,144 @@ with tabs[4]:
     st.subheader("设置")
 
     # ── 活期水位线 ──
-    st.markdown("### 活期水位线")
-    current_waterline = get_setting("waterline", "10000")
-    col_wl, col_wl2 = st.columns([2, 4])
-    with col_wl:
-        waterline = st.text_input("水位线金额 (CNY)", value=current_waterline, help="可自由支配金额超出此值时，首页会提醒")
-    with col_wl2:
-        if st.button("保存水位线"):
-            try:
-                d = Decimal(waterline)
-                if d < 0:
-                    st.error("金额不能为负数")
-                else:
-                    set_setting("waterline", waterline.strip())
-                    st.success(f"水位线已更新为 {waterline} 元")
-            except InvalidOperation:
-                st.error("请输入有效数字")
-
-    st.divider()
+    with st.expander("活期水位线"):
+        current_waterline = get_setting("waterline", "10000")
+        col_wl, col_wl2 = st.columns([2, 4])
+        with col_wl:
+            waterline = st.text_input("水位线金额 (CNY)", value=current_waterline, help="可自由支配金额超出此值时，首页会提醒")
+        with col_wl2:
+            if st.button("保存水位线"):
+                try:
+                    d = Decimal(waterline)
+                    if d < 0:
+                        st.error("金额不能为负数")
+                    else:
+                        set_setting("waterline", waterline.strip())
+                        st.success(f"水位线已更新为 {waterline} 元")
+                except InvalidOperation:
+                    st.error("请输入有效数字")
 
     # ── 汇率 ──
-    st.markdown("### 汇率")
-    st.caption("各币种兑人民币汇率，用于总资产换算。")
+    with st.expander("汇率"):
+        st.caption("各币种兑人民币汇率，用于总资产换算。")
 
-    rates = get_exchange_rates()
-    rate_map = {r["currency_pair"]: r for r in rates}
+        rates = get_exchange_rates()
+        rate_map = {r["currency_pair"]: r for r in rates}
 
-    pairs = [("GBP/CNY", "英镑 → 人民币"), ("USD/CNY", "美元 → 人民币"), ("EUR/CNY", "欧元 → 人民币")]
-    new_values = {}
-    cols = st.columns(3)
-    for i, (pair, label) in enumerate(pairs):
-        existing = rate_map.get(pair)
-        current_val = existing["rate"] if existing else ""
-        updated = existing["updated_date"] if existing else "未设置"
-        with cols[i]:
-            new_values[pair] = st.text_input(
-                f"{label} ({pair})",
-                value=current_val,
-                key=f"rate_{pair}",
-                help=f"上次更新：{updated}",
-            )
+        pairs = [("GBP/CNY", "英镑 → 人民币"), ("USD/CNY", "美元 → 人民币"), ("EUR/CNY", "欧元 → 人民币")]
+        new_values = {}
+        cols = st.columns(3)
+        for i, (pair, label) in enumerate(pairs):
+            existing = rate_map.get(pair)
+            current_val = existing["rate"] if existing else ""
+            updated = existing["updated_date"] if existing else "未设置"
+            with cols[i]:
+                new_values[pair] = st.text_input(
+                    f"{label} ({pair})",
+                    value=current_val,
+                    key=f"rate_{pair}",
+                    help=f"上次更新：{updated}",
+                )
 
-    if st.button("保存全部汇率"):
-        errors = []
-        saved = 0
-        for pair, label in pairs:
-            val = new_values[pair].strip()
-            if not val:
-                continue
-            try:
-                d = Decimal(val)
-                if d <= 0:
-                    errors.append(f"{pair} 汇率必须大于 0")
-                else:
-                    upsert_exchange_rate(pair, val)
-                    saved += 1
-            except InvalidOperation:
-                errors.append(f"{pair} 格式不正确")
-        if errors:
-            for e in errors:
-                st.error(e)
-        if saved > 0:
-            st.success(f"已保存 {saved} 组汇率")
-            st.rerun()
-        elif not errors:
-            st.info("未填写任何汇率")
-
-    st.divider()
+        if st.button("保存全部汇率"):
+            errors = []
+            saved = 0
+            for pair, label in pairs:
+                val = new_values[pair].strip()
+                if not val:
+                    continue
+                try:
+                    d = Decimal(val)
+                    if d <= 0:
+                        errors.append(f"{pair} 汇率必须大于 0")
+                    else:
+                        upsert_exchange_rate(pair, val)
+                        saved += 1
+                except InvalidOperation:
+                    errors.append(f"{pair} 格式不正确")
+            if errors:
+                for e in errors:
+                    st.error(e)
+            if saved > 0:
+                st.success(f"已保存 {saved} 组汇率")
+                st.rerun()
+            elif not errors:
+                st.info("未填写任何汇率")
 
     # ── 数据导出 ──
-    st.markdown("### 数据备份 / 导出")
+    with st.expander("数据备份 / 导出"):
+        all_data = export_all_data()
+        json_str = json.dumps(all_data, ensure_ascii=False, indent=2)
+        today_str = date.today().isoformat()
 
-    all_data = export_all_data()
-    json_str = json.dumps(all_data, ensure_ascii=False, indent=2)
-    today_str = date.today().isoformat()
-
-    col_exp1, col_exp2, col_exp3 = st.columns(3)
-    with col_exp1:
-        st.download_button(
-            label="⬇ 下载 JSON",
-            data=json_str,
-            file_name=f"backup_{today_str}.json",
-            mime="application/json",
-        )
-    with col_exp2:
-        rows = []
-        for table_name, records in all_data.items():
-            for r in records:
-                row = {"表": table_name}
-                row.update(r)
-                rows.append(row)
-        if rows:
-            df = pd.DataFrame(rows)
-            csv_data = df.to_csv(index=False).encode("utf-8-sig")
+        col_exp1, col_exp2, col_exp3 = st.columns(3)
+        with col_exp1:
             st.download_button(
-                label="⬇ 下载 CSV",
-                data=csv_data,
-                file_name=f"backup_{today_str}.csv",
-                mime="text/csv",
+                label="⬇ 下载 JSON",
+                data=json_str,
+                file_name=f"backup_{today_str}.json",
+                mime="application/json",
             )
-        else:
-            st.caption("暂无数据可导出")
-    with col_exp3:
-        if st.button("💾 保存到备份目录"):
-            backup_dir = os.path.join(os.path.dirname(__file__), "backups")
-            os.makedirs(backup_dir, exist_ok=True)
-            json_path = os.path.join(backup_dir, f"backup_{today_str}.json")
-            csv_path = os.path.join(backup_dir, f"backup_{today_str}.csv")
-            with open(json_path, "w", encoding="utf-8") as f:
-                f.write(json_str)
+        with col_exp2:
+            rows = []
+            for table_name, records in all_data.items():
+                for r in records:
+                    row = {"表": table_name}
+                    row.update(r)
+                    rows.append(row)
             if rows:
-                df.to_csv(csv_path, index=False, encoding="utf-8-sig")
-            st.success(f"已保存到 backups/ 目录\n\nJSON: {json_path}\n\nCSV: {csv_path}")
-            st.caption("此目录在 .gitignore 中已排除，不会被 Git 存档。")
+                df = pd.DataFrame(rows)
+                csv_data = df.to_csv(index=False).encode("utf-8-sig")
+                st.download_button(
+                    label="⬇ 下载 CSV",
+                    data=csv_data,
+                    file_name=f"backup_{today_str}.csv",
+                    mime="text/csv",
+                )
+            else:
+                st.caption("暂无数据可导出")
+        with col_exp3:
+            if st.button("💾 保存到备份目录"):
+                backup_dir = os.path.join(os.path.dirname(__file__), "backups")
+                os.makedirs(backup_dir, exist_ok=True)
+                json_path = os.path.join(backup_dir, f"backup_{today_str}.json")
+                csv_path = os.path.join(backup_dir, f"backup_{today_str}.csv")
+                with open(json_path, "w", encoding="utf-8") as f:
+                    f.write(json_str)
+                if rows:
+                    df.to_csv(csv_path, index=False, encoding="utf-8-sig")
+                st.success(f"已保存到 backups/ 目录\n\nJSON: {json_path}\n\nCSV: {csv_path}")
+                st.caption("此目录在 .gitignore 中已排除，不会被 Git 存档。")
 
-    st.caption("「下载」按钮走浏览器默认下载文件夹；「保存到备份目录」直接写入项目 `backups/` 文件夹。")
-
-    st.divider()
+        st.caption("「下载」按钮走浏览器默认下载文件夹；「保存到备份目录」直接写入项目 `backups/` 文件夹。")
 
     # ── 数据导入 ──
-    st.markdown("### 数据导入")
-    st.warning("导入将**全量替换**当前所有数据。建议先导出备份。")
+    with st.expander("数据导入"):
+        st.warning("导入将**全量替换**当前所有数据。建议先导出备份。")
 
-    uploaded_file = st.file_uploader("选择 JSON 备份文件", type=["json"], key="import_file")
-    if uploaded_file is not None:
-        try:
-            import_data = json.loads(uploaded_file.read())
-            tables_found = [t for t in import_data if isinstance(import_data[t], list)]
-            total_rows = sum(len(import_data[t]) for t in tables_found)
-            st.info(f"检测到 {len(tables_found)} 个数据表：{', '.join(tables_found)}，共 {total_rows} 条记录。")
+        uploaded_file = st.file_uploader("选择 JSON 备份文件", type=["json"], key="import_file")
+        if uploaded_file is not None:
+            try:
+                import_data = json.loads(uploaded_file.read())
+                tables_found = [t for t in import_data if isinstance(import_data[t], list)]
+                total_rows = sum(len(import_data[t]) for t in tables_found)
+                st.info(f"检测到 {len(tables_found)} 个数据表：{', '.join(tables_found)}，共 {total_rows} 条记录。")
 
-            st.session_state._import_data = import_data
+                st.session_state._import_data = import_data
 
-            if "import_confirmed" not in st.session_state:
-                st.session_state.import_confirmed = False
+                if "import_confirmed" not in st.session_state:
+                    st.session_state.import_confirmed = False
 
-            if not st.session_state.import_confirmed:
-                c1, c2 = st.columns([1, 4])
-                if c1.button("确认导入（覆盖当前数据）"):
-                    st.session_state.import_confirmed = True
+                if not st.session_state.import_confirmed:
+                    c1, c2 = st.columns([1, 4])
+                    if c1.button("确认导入（覆盖当前数据）"):
+                        st.session_state.import_confirmed = True
+                        st.rerun()
+                else:
+                    import_all_data(st.session_state._import_data)
+                    st.success("数据导入完成")
+                    st.session_state.import_confirmed = False
+                    st.session_state._import_data = None
                     st.rerun()
-            else:
-                import_all_data(st.session_state._import_data)
-                st.success("数据导入完成")
-                st.session_state.import_confirmed = False
-                st.session_state._import_data = None
-                st.rerun()
-        except Exception as e:
-            st.error(f"导入失败：{e}")
+            except Exception as e:
+                st.error(f"导入失败：{e}")
