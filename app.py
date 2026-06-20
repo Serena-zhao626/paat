@@ -850,7 +850,7 @@ with tabs[2]:
 
 # ── 记录 ──
 with tabs[3]:
-    st.subheader("处置记录")
+    st.subheader("资金时间线")
 
     if "disp_form_mode" not in st.session_state:
         st.session_state.disp_form_mode = None
@@ -861,7 +861,16 @@ with tabs[3]:
     if "disp_prefill_holding" not in st.session_state:
         st.session_state.disp_prefill_holding = None
     if "disp_trigger_tab" not in st.session_state:
-        st.session_state.disp_trigger_tab = None  # "holdings" | "calendar" | "disposition"
+        st.session_state.disp_trigger_tab = None
+
+    if "cf_form_mode" not in st.session_state:
+        st.session_state.cf_form_mode = None
+    if "cf_edit_id" not in st.session_state:
+        st.session_state.cf_edit_id = None
+    if "cf_confirm_del" not in st.session_state:
+        st.session_state.cf_confirm_del = None
+
+    EXPENSE_CATEGORIES = ["房租", "车费", "购物", "餐饮", "保险", "还贷", "转账", "其他（需注明）"]
 
     def show_disposition_form(mode):
         if mode == "edit" and st.session_state.disp_edit_id:
@@ -979,77 +988,247 @@ with tabs[3]:
             st.session_state.disp_confirm_del = None
             st.rerun()
 
+    def show_cf_form(mode):
+        if mode == "edit" and st.session_state.cf_edit_id:
+            e = get_cashflow_event(st.session_state.cf_edit_id)
+        else:
+            e = None
+
+        with st.form("cashflow_form"):
+            st.markdown("**新增记录**" if mode == "add" else "**编辑记录**")
+            st.caption("收入/支出会直接联动账户余额。删除记录时会自动还原余额。")
+
+            event_type = st.selectbox("类型 *", ["支出", "收入"], index=1 if (e and e["event_type"] == "收入") else 0)
+
+            accounts = get_all_accounts()
+            account_options = {f"{a['name']} ({a['platform']})": a["id"] for a in accounts}
+            if not account_options:
+                st.error("请先创建账户")
+                st.stop()
+            if e and e["account_id"]:
+                cur_label = next((k for k, v in account_options.items() if v == e["account_id"]), list(account_options.keys())[0])
+            else:
+                cur_label = list(account_options.keys())[0]
+            account_label = st.selectbox("关联账户 *", list(account_options.keys()), index=list(account_options.keys()).index(cur_label))
+            account_id = account_options[account_label]
+
+            name = st.text_input("名称 *", value=e["name"] if e else "", help="如工资、奖金、房租、购物等")
+
+            col1, col2 = st.columns(2)
+            with col1:
+                amount = st.text_input("金额 *", value=e["amount"] if e else "")
+            with col2:
+                cur = CURRENCIES.index(e["currency"]) if e else 0
+                currency = st.selectbox("币种 *", CURRENCIES, index=cur)
+
+            col_d1, col_d2 = st.columns(2)
+            with col_d1:
+                ev_date = st.date_input("日期 *", value=date.fromisoformat(e["event_date"]) if e and e["event_date"] else date.today())
+            with col_d2:
+                notes_val = e["notes"] if e else ""
+                if notes_val and notes_val not in EXPENSE_CATEGORIES:
+                    cat_idx = len(EXPENSE_CATEGORIES) - 1
+                elif notes_val:
+                    cat_idx = EXPENSE_CATEGORIES.index(notes_val)
+                else:
+                    cat_idx = 0
+                cat_sel = st.selectbox("用途/分类", EXPENSE_CATEGORIES, index=cat_idx)
+                if cat_sel == "其他（需注明）":
+                    notes = st.text_input("请注明用途", value=notes_val if notes_val not in [c for c in EXPENSE_CATEGORIES if c != "其他（需注明）"] else "")
+                else:
+                    notes = cat_sel
+
+            is_recurring = st.checkbox("周期性", value=bool(e["is_recurring"]) if e else False)
+            cycle = None
+            if is_recurring:
+                cycle = st.selectbox("周期", ["每月", "每季", "每年"], index=0 if not e or not e.get("cycle") or e["cycle"] == "每月" else (1 if e["cycle"] == "每季" else 2))
+
+            col_save, col_cancel = st.columns([1, 4])
+            with col_save:
+                submitted = st.form_submit_button("保存")
+            with col_cancel:
+                cancelled = st.form_submit_button("取消")
+
+            if submitted:
+                errors = []
+                if not name.strip():
+                    errors.append("名称不能为空")
+                try:
+                    d_val = Decimal(amount)
+                    if d_val <= 0:
+                        errors.append("金额必须大于 0")
+                except InvalidOperation:
+                    errors.append("金额格式不正确")
+                if errors:
+                    for err in errors:
+                        st.error(err)
+                    st.stop()
+
+                params = {
+                    "event_type": event_type,
+                    "name": name.strip(),
+                    "amount": amount.strip(),
+                    "currency": currency,
+                    "account_id": account_id,
+                    "notes": notes.strip() if notes else None,
+                    "is_recurring": 1 if is_recurring else 0,
+                    "cycle": cycle if is_recurring else None,
+                    "event_date": ev_date.isoformat(),
+                }
+
+                if mode == "add":
+                    insert_cashflow_event(**params)
+                    st.success(f"已记录{event_type}「{name}」，账户余额已联动更新。")
+                else:
+                    update_cashflow_event(st.session_state.cf_edit_id, **params)
+                    st.success(f"已更新记录「{name}」，账户余额已重新计算。")
+                st.session_state.cf_form_mode = None
+                st.session_state.cf_edit_id = None
+                st.rerun()
+
+            if cancelled:
+                st.session_state.cf_form_mode = None
+                st.session_state.cf_edit_id = None
+                st.rerun()
+
+    def show_cf_delete(event_id):
+        e = get_cashflow_event(event_id)
+        if not e:
+            st.session_state.cf_confirm_del = None
+            st.rerun()
+        direction = "加回" if e["event_type"] == "支出" else "扣除"
+        st.warning(f"确认删除「{e['name']}」({e['event_type']} {e['amount']} {e['currency']})？删除后将{direction}关联账户余额。")
+        c1, c2, c3 = st.columns([1, 1, 4])
+        if c1.button("确认删除", key="confirm_cf_del"):
+            delete_cashflow_event(event_id)
+            st.success(f"已删除记录，账户余额已还原。")
+            st.session_state.cf_confirm_del = None
+            st.rerun()
+        if c2.button("取消", key="cancel_cf_del"):
+            st.session_state.cf_confirm_del = None
+            st.rerun()
+
     # prefill from other tabs
     if st.session_state.get("disp_prefill_holding") and st.session_state.disp_form_mode is None:
         st.session_state.disp_form_mode = "add"
         st.rerun()
 
     eligible_count = sum(1 for h_ in get_all_holdings() if h_["status"] != "已处置")
+    accounts_exist = len(get_all_accounts()) > 0
 
-    # Add form: collapsed expander (only when eligible holdings exist)
-    if st.session_state.disp_form_mode == "add":
-        with st.expander("＋ 新增处置", expanded=True):
-            show_disposition_form("add")
-    elif st.session_state.disp_form_mode is None and st.session_state.disp_confirm_del is None and eligible_count > 0:
-        with st.expander("＋ 新增处置"):
-            show_disposition_form("add")
+    # ── Two add expanders ──
+    col_add1, col_add2 = st.columns(2)
+    with col_add1:
+        disp_trigger = st.session_state.get("disp_trigger_tab")
+        if st.session_state.disp_form_mode == "add" and disp_trigger in ("disposition", None):
+            with st.expander("＋ 新增处置", expanded=True):
+                show_disposition_form("add")
+        elif st.session_state.disp_form_mode is None and st.session_state.disp_confirm_del is None and eligible_count > 0:
+            with st.expander("＋ 新增处置"):
+                show_disposition_form("add")
 
-    # Edit form: expanded when triggered
+    with col_add2:
+        if st.session_state.cf_form_mode == "add":
+            if not accounts_exist:
+                st.error("请先创建账户")
+                st.session_state.cf_form_mode = None
+            else:
+                with st.expander("＋ 新增现金流", expanded=True):
+                    show_cf_form("add")
+        elif st.session_state.cf_form_mode is None and st.session_state.cf_confirm_del is None and accounts_exist:
+            with st.expander("＋ 新增现金流"):
+                show_cf_form("add")
+
+    # ── Edit / Delete expanders ──
     if st.session_state.disp_form_mode == "edit":
         with st.expander("✏️ 编辑处置", expanded=True):
             show_disposition_form("edit")
-
     if st.session_state.disp_confirm_del is not None:
         with st.expander("🗑 删除处置记录", expanded=True):
             show_disp_delete(st.session_state.disp_confirm_del)
 
-    if st.session_state.disp_form_mode is None and st.session_state.disp_confirm_del is None:
-        dispositions = get_all_dispositions()
-        if dispositions:
-            df_data = []
-            for d in dispositions:
-                dev = d["deviation"]
-                if dev is not None:
-                    dev_f = float(dev)
-                    dev_disp = f"{'+' if dev_f > 0 else ''}{dev_f:.2f}%"
-                else:
-                    dev_disp = "—"
-                ar = d["actual_annual_return"]
-                return_str = f"{float(ar):.2f}%" if ar else "—"
-                df_data.append({
-                    "产品名": d["product_name"],
-                    "处置方式": d["disposition_type"],
-                    "本金": d.get("principal", "—"),
-                    "到手金额": d["actual_amount"],
-                    "实际年化": return_str,
-                    "偏离": dev_disp,
-                    "日期": d["disposition_date"],
-                    "备注": d["notes"] or "",
-                })
-            import pandas as pd
-            df = pd.DataFrame(df_data)
+    if st.session_state.cf_form_mode == "edit":
+        with st.expander("✏️ 编辑现金流", expanded=True):
+            show_cf_form("edit")
+    if st.session_state.cf_confirm_del is not None:
+        with st.expander("🗑 删除现金流记录", expanded=True):
+            show_cf_delete(st.session_state.cf_confirm_del)
+
+    # ── Unified timeline ──
+    no_forms_open = (
+        st.session_state.disp_form_mode is None and st.session_state.disp_confirm_del is None
+        and st.session_state.cf_form_mode is None and st.session_state.cf_confirm_del is None
+    )
+    if no_forms_open:
+        timeline = []
+
+        for d in get_all_dispositions():
+            dev = d["deviation"]
+            if dev is not None:
+                dev_f = float(dev)
+                detail = f"年化 {float(d['actual_annual_return']):.2f}%　偏离 {'+' if dev_f > 0 else ''}{dev_f:.2f}%"
+            else:
+                detail = d["notes"] or "—"
+            timeline.append({
+                "日期": d["disposition_date"],
+                "类型": "💰 处置",
+                "描述": f"{d['product_name']} · {d['disposition_type']}",
+                "金额": d["actual_amount"],
+                "币种": d["currency"],
+                "账户": d["account_name"],
+                "详情": detail,
+                "_source": "disp",
+                "_id": d["id"],
+            })
+
+        for e in get_all_cashflow_events():
+            icon = "🟢 收入" if e["event_type"] == "收入" else "🔴 支出"
+            detail = e["notes"] or "—"
+            if e.get("is_recurring"):
+                detail = f"{e.get('cycle', '定期')} · {detail}" if detail != "—" else e.get("cycle", "定期")
+            timeline.append({
+                "日期": e["event_date"],
+                "类型": icon,
+                "描述": e["name"],
+                "金额": e["amount"],
+                "币种": e["currency"],
+                "账户": e["account_name"] or "—",
+                "详情": detail,
+                "_source": "cf",
+                "_id": e["id"],
+            })
+
+        timeline.sort(key=lambda x: (x["日期"], x["_source"], x["_id"]), reverse=True)
+
+        if timeline:
+            df = pd.DataFrame([{k: v for k, v in t.items() if not k.startswith("_")} for t in timeline])
             st.dataframe(df, use_container_width=True, hide_index=True)
 
             opts = []
-            for d in dispositions:
-                dev = d["deviation"]
-                dev_tag = ""
-                if dev is not None:
-                    dev_tag = f" | {'🟢' if float(dev) >= 0 else '🔴'}{float(dev):+.2f}%"
-                opts.append(f"{d['product_name']} | {d['disposition_type']} | 到手 {d['actual_amount']}{dev_tag} | {d['disposition_date']}")
-            sel = st.selectbox("选择处置记录", opts, key="disp_select", label_visibility="collapsed")
+            for t in timeline:
+                type_tag = t["类型"]
+                opts.append(f"{t['日期']} | {type_tag} | {t['描述']} | {t['金额']} {t['币种']} | {t['账户']}")
+            sel = st.selectbox("选择记录", opts, key="timeline_select", label_visibility="collapsed")
             idx = opts.index(sel)
-            sel_id = dispositions[idx]["id"]
+            entry = timeline[idx]
+
             c1, c2, _ = st.columns([1, 1, 4])
-            if c1.button("✏️ 编辑", key="disp_edit_btn"):
-                st.session_state.disp_form_mode = "edit"
-                st.session_state.disp_edit_id = sel_id
+            if c1.button("✏️ 编辑", key="timeline_edit_btn"):
+                if entry["_source"] == "disp":
+                    st.session_state.disp_form_mode = "edit"
+                    st.session_state.disp_edit_id = entry["_id"]
+                else:
+                    st.session_state.cf_form_mode = "edit"
+                    st.session_state.cf_edit_id = entry["_id"]
                 st.rerun()
-            if c2.button("🗑 删除", key="disp_del_btn"):
-                st.session_state.disp_confirm_del = sel_id
+            if c2.button("🗑 删除", key="timeline_del_btn"):
+                if entry["_source"] == "disp":
+                    st.session_state.disp_confirm_del = entry["_id"]
+                else:
+                    st.session_state.cf_confirm_del = entry["_id"]
                 st.rerun()
         else:
-            st.info("暂无处置记录。当持仓到期或提前赎回后，在此录入处置结果。")
+            st.info("暂无资金记录。录入处置结果或收支流水后将在此显示。")
 
 # ── 管理（产品目录）──
 with tabs[4]:
@@ -1268,200 +1447,6 @@ with tabs[4]:
                     st.rerun()
         else:
             st.info("暂无产品，点击上方「＋ 新增产品」开始录入。在银行 App 看到想买的产品时，花 30 秒录进来。")
-
-# ── 记录（现金流）──
-with tabs[3]:
-    st.divider()
-    st.subheader("现金流事件")
-
-    if "cf_form_mode" not in st.session_state:
-        st.session_state.cf_form_mode = None
-    if "cf_edit_id" not in st.session_state:
-        st.session_state.cf_edit_id = None
-    if "cf_confirm_del" not in st.session_state:
-        st.session_state.cf_confirm_del = None
-
-    EXPENSE_CATEGORIES = ["房租", "车费", "购物", "餐饮", "保险", "还贷", "转账", "其他（需注明）"]
-
-    def show_cf_form(mode):
-        if mode == "edit" and st.session_state.cf_edit_id:
-            e = get_cashflow_event(st.session_state.cf_edit_id)
-        else:
-            e = None
-
-        with st.form("cashflow_form"):
-            st.markdown("**新增记录**" if mode == "add" else "**编辑记录**")
-            st.caption("收入/支出会直接联动账户余额。删除记录时会自动还原余额。")
-
-            event_type = st.selectbox("类型 *", ["支出", "收入"], index=1 if (e and e["event_type"] == "收入") else 0)
-
-            accounts = get_all_accounts()
-            account_options = {f"{a['name']} ({a['platform']})": a["id"] for a in accounts}
-            if not account_options:
-                st.error("请先创建账户")
-                st.stop()
-            if e and e["account_id"]:
-                cur_label = next((k for k, v in account_options.items() if v == e["account_id"]), list(account_options.keys())[0])
-            else:
-                cur_label = list(account_options.keys())[0]
-            account_label = st.selectbox("关联账户 *", list(account_options.keys()), index=list(account_options.keys()).index(cur_label))
-            account_id = account_options[account_label]
-
-            name = st.text_input("名称 *", value=e["name"] if e else "", help="如工资、奖金、房租、购物等")
-
-            col1, col2 = st.columns(2)
-            with col1:
-                amount = st.text_input("金额 *", value=e["amount"] if e else "")
-            with col2:
-                cur = CURRENCIES.index(e["currency"]) if e else 0
-                currency = st.selectbox("币种 *", CURRENCIES, index=cur)
-
-            col_d1, col_d2 = st.columns(2)
-            with col_d1:
-                ev_date = st.date_input("日期 *", value=date.fromisoformat(e["event_date"]) if e and e["event_date"] else date.today())
-            with col_d2:
-                notes_val = e["notes"] if e else ""
-                if notes_val and notes_val not in EXPENSE_CATEGORIES:
-                    cat_idx = len(EXPENSE_CATEGORIES) - 1  # "其他"
-                elif notes_val:
-                    cat_idx = EXPENSE_CATEGORIES.index(notes_val)
-                else:
-                    cat_idx = 0
-                cat_sel = st.selectbox("用途/分类", EXPENSE_CATEGORIES, index=cat_idx)
-                if cat_sel == "其他（需注明）":
-                    notes = st.text_input("请注明用途", value=notes_val if notes_val not in [c for c in EXPENSE_CATEGORIES if c != "其他（需注明）"] else "")
-                else:
-                    notes = cat_sel
-
-            is_recurring = st.checkbox("周期性", value=bool(e["is_recurring"]) if e else False)
-            cycle = None
-            if is_recurring:
-                cycle = st.selectbox("周期", ["每月", "每季", "每年"], index=0 if not e or not e.get("cycle") or e["cycle"] == "每月" else (1 if e["cycle"] == "每季" else 2))
-
-            col_save, col_cancel = st.columns([1, 4])
-            with col_save:
-                submitted = st.form_submit_button("保存")
-            with col_cancel:
-                cancelled = st.form_submit_button("取消")
-
-            if submitted:
-                errors = []
-                if not name.strip():
-                    errors.append("名称不能为空")
-                try:
-                    d = Decimal(amount)
-                    if d <= 0:
-                        errors.append("金额必须大于 0")
-                except InvalidOperation:
-                    errors.append("金额格式不正确")
-                if errors:
-                    for err in errors:
-                        st.error(err)
-                    st.stop()
-
-                params = {
-                    "event_type": event_type,
-                    "name": name.strip(),
-                    "amount": amount.strip(),
-                    "currency": currency,
-                    "account_id": account_id,
-                    "notes": notes.strip() if notes else None,
-                    "is_recurring": 1 if is_recurring else 0,
-                    "cycle": cycle if is_recurring else None,
-                    "event_date": ev_date.isoformat(),
-                }
-
-                if mode == "add":
-                    insert_cashflow_event(**params)
-                    st.success(f"已记录{event_type}「{name}」，账户余额已联动更新。")
-                else:
-                    update_cashflow_event(st.session_state.cf_edit_id, **params)
-                    st.success(f"已更新记录「{name}」，账户余额已重新计算。")
-                st.session_state.cf_form_mode = None
-                st.session_state.cf_edit_id = None
-                st.rerun()
-
-            if cancelled:
-                st.session_state.cf_form_mode = None
-                st.session_state.cf_edit_id = None
-                st.rerun()
-
-    def show_cf_delete(event_id):
-        e = get_cashflow_event(event_id)
-        if not e:
-            st.session_state.cf_confirm_del = None
-            st.rerun()
-        direction = "加回" if e["event_type"] == "支出" else "扣除"
-        st.warning(f"确认删除「{e['name']}」({e['event_type']} {e['amount']} {e['currency']})？删除后将{direction}关联账户余额。")
-        c1, c2, c3 = st.columns([1, 1, 4])
-        if c1.button("确认删除", key="confirm_cf_del"):
-            delete_cashflow_event(event_id)
-            st.success(f"已删除记录，账户余额已还原。")
-            st.session_state.cf_confirm_del = None
-            st.rerun()
-        if c2.button("取消", key="cancel_cf_del"):
-            st.session_state.cf_confirm_del = None
-            st.rerun()
-
-    # main flow
-    accounts_exist = len(get_all_accounts()) > 0
-
-    # Add form: collapsed expander (only when accounts exist)
-    if st.session_state.cf_form_mode == "add":
-        if not accounts_exist:
-            st.error("请先创建账户")
-            st.session_state.cf_form_mode = None
-        else:
-            with st.expander("＋ 新增记录", expanded=True):
-                show_cf_form("add")
-    elif st.session_state.cf_form_mode is None and st.session_state.cf_confirm_del is None and accounts_exist:
-        with st.expander("＋ 新增记录"):
-            show_cf_form("add")
-
-    # Edit form: expanded when triggered
-    if st.session_state.cf_form_mode == "edit":
-        with st.expander("✏️ 编辑记录", expanded=True):
-            show_cf_form("edit")
-
-    if st.session_state.cf_confirm_del is not None:
-        with st.expander("🗑 删除记录", expanded=True):
-            show_cf_delete(st.session_state.cf_confirm_del)
-
-    if st.session_state.cf_form_mode is None and st.session_state.cf_confirm_del is None:
-        if not accounts_exist:
-            st.info("请先在「账户」标签页创建账户。")
-        else:
-            events = get_all_cashflow_events()
-            if events:
-                df_data = []
-                for e in events:
-                    df_data.append({
-                        "日期": e["event_date"],
-                        "类型": f"🟢 收入" if e["event_type"] == "收入" else "🔴 支出",
-                        "账户": e["account_name"] or "—",
-                        "金额": e["amount"],
-                        "币种": e["currency"],
-                        "名称": e["name"],
-                        "用途": e["notes"] or "—",
-                    })
-                import pandas as pd
-                df = pd.DataFrame(df_data)
-                st.dataframe(df, use_container_width=True, hide_index=True)
-
-                opts = [f"{e['event_date']} | {'🟢' if e['event_type'] == '收入' else '🔴'}{e['event_type']} | {e['name']} | {e['amount']} {e['currency']}" for e in events]
-                sel = st.selectbox("选择现金流记录", opts, key="cf_select", label_visibility="collapsed")
-                idx = opts.index(sel)
-                sel_id = events[idx]["id"]
-                c1, c2, _ = st.columns([1, 1, 4])
-                if c1.button("✏️ 编辑", key="cf_edit_btn"):
-                    st.session_state.cf_form_mode = "edit"
-                    st.session_state.cf_edit_id = sel_id
-                    st.rerun()
-                if c2.button("🗑 删除", key="cf_del_btn"):
-                    st.session_state.cf_confirm_del = sel_id
-                    st.rerun()
-            else:
-                st.info("暂无现金流记录")
 
 # ── 管理（设置）──
 with tabs[4]:
