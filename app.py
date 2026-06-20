@@ -273,31 +273,33 @@ with tabs[1]:
     if st.session_state.acct_form_mode is None and st.session_state.acct_confirm_del is None:
         accounts = get_all_accounts()
         if accounts:
-            hdr = st.columns([2, 1.5, 1.2, 0.8, 0.8, 1.2, 0.8, 0.8])
-            hdr[0].markdown("**账户名**")
-            hdr[1].markdown("**平台**")
-            hdr[2].markdown("**类型**")
-            hdr[3].markdown("**币种**")
-            hdr[4].markdown("**地区**")
-            hdr[5].markdown("**余额**")
-            hdr[6].markdown("**编辑**")
-            hdr[7].markdown("**删除**")
-            st.divider()
+            df_data = []
             for acc in accounts:
-                row = st.columns([2, 1.5, 1.2, 0.8, 0.8, 1.2, 0.8, 0.8])
-                row[0].write(acc["name"])
-                row[1].write(acc["platform"])
-                row[2].write(acc["account_type"])
-                row[3].write(acc["currency"])
-                row[4].write(acc["region"])
-                row[5].write(acc["balance"])
-                if row[6].button("✏️ 编辑", key=f"edit_{acc['id']}"):
-                    st.session_state.acct_form_mode = "edit"
-                    st.session_state.acct_edit_id = acc["id"]
-                    st.rerun()
-                if row[7].button("🗑 删除", key=f"del_{acc['id']}"):
-                    st.session_state.acct_confirm_del = acc["id"]
-                    st.rerun()
+                df_data.append({
+                    "账户名": acc["name"],
+                    "平台": acc["platform"],
+                    "类型": acc["account_type"],
+                    "币种": acc["currency"],
+                    "地区": acc["region"],
+                    "活期余额": acc["balance"],
+                })
+            import pandas as pd
+            df = pd.DataFrame(df_data)
+            st.dataframe(df, use_container_width=True, hide_index=True)
+
+            # row selection for actions
+            opts = [f"{a['name']} | {a['platform']} | {a['account_type']} | {a['currency']} | 余额 {a['balance']}" for a in accounts]
+            sel = st.selectbox("选择账户", opts, key="acct_select", label_visibility="collapsed")
+            idx = opts.index(sel)
+            sel_id = accounts[idx]["id"]
+            c1, c2, _ = st.columns([1, 1, 4])
+            if c1.button("✏️ 编辑", key="acct_edit_btn"):
+                st.session_state.acct_form_mode = "edit"
+                st.session_state.acct_edit_id = sel_id
+                st.rerun()
+            if c2.button("🗑 删除", key="acct_del_btn"):
+                st.session_state.acct_confirm_del = sel_id
+                st.rerun()
         else:
             st.info("暂无账户，点击上方「＋ 新增账户」开始录入")
 
@@ -537,44 +539,47 @@ with tabs[2]:
         else:
             holdings = get_all_holdings()
             if holdings:
-                hdr = st.columns([2, 1.5, 1.2, 0.8, 1, 1.2, 1.2, 0.8, 0.8, 0.8, 0.8])
-                hdr[0].markdown("**产品名**")
-                hdr[1].markdown("**账户**")
-                hdr[2].markdown("**类型**")
-                hdr[3].markdown("**本金**")
-                hdr[4].markdown("**币种**")
-                hdr[5].markdown("**起息日**")
-                hdr[6].markdown("**到期日**")
-                hdr[7].markdown("**状态**")
-                hdr[8].markdown("**编辑**")
-                hdr[9].markdown("**处置**")
-                hdr[10].markdown("**删除**")
-                st.divider()
+                df_data = []
                 for h in holdings:
-                    status_label = f"{STATUS_LABELS.get(h['status'], '')} {h['status']}"
                     end_date_str = h["end_date"] if h["end_date"] else "—"
-                    row = st.columns([2, 1.5, 1.2, 1, 0.8, 1.2, 1.2, 1, 0.8, 0.8, 0.8])
-                    row[0].write(h["product_name"])
-                    row[1].write(h["account_name"])
-                    row[2].write(h["holding_type"])
-                    row[3].write(h["principal"])
-                    row[4].write(h["currency"])
-                    row[5].write(h["start_date"])
-                    row[6].write(end_date_str)
-                    row[7].write(status_label)
-                    if row[8].button("✏️", key=f"hedit_{h['id']}"):
-                        st.session_state.hold_form_mode = "edit"
-                        st.session_state.hold_edit_id = h["id"]
-                        st.rerun()
-                    can_dispose = h["status"] in ("已到期", "提前赎回")
-                    if row[9].button("💰" if can_dispose else "—", key=f"hdisp_{h['id']}", disabled=not can_dispose, help="处置该持仓" if can_dispose else "仅已到期/提前赎回可处置"):
-                        st.session_state.disp_prefill_holding = h["id"]
-                        st.session_state.disp_form_mode = "add"
-                        st.session_state.disp_trigger_tab = "holdings"
-                        st.rerun()
-                    if row[10].button("🗑", key=f"hdel_{h['id']}"):
-                        st.session_state.hold_confirm_del = h["id"]
-                        st.rerun()
+                    df_data.append({
+                        "产品名": h["product_name"],
+                        "账户": h["account_name"],
+                        "类型": h["holding_type"],
+                        "本金": h["principal"],
+                        "币种": h["currency"],
+                        "起息日": h["start_date"],
+                        "到期日": end_date_str,
+                        "状态": f"{STATUS_LABELS.get(h['status'], '')} {h['status']}",
+                    })
+                import pandas as pd
+                df = pd.DataFrame(df_data)
+                st.dataframe(df, use_container_width=True, hide_index=True)
+
+                # row selection for actions
+                opts = []
+                for h in holdings:
+                    status_emoji = STATUS_LABELS.get(h["status"], "")
+                    end_date_str = h["end_date"] if h["end_date"] else "—"
+                    opts.append(f"{h['product_name']} | {h['account_name']} | {h['holding_type']} | {h['principal']} {h['currency']} | 到期 {end_date_str} | {status_emoji}{h['status']}")
+                sel = st.selectbox("选择持仓", opts, key="hold_select", label_visibility="collapsed")
+                idx = opts.index(sel)
+                sel_h = holdings[idx]
+                sel_id = sel_h["id"]
+                can_disp = sel_h["status"] in ("已到期", "提前赎回")
+                c1, c2, c3, _ = st.columns([1, 1, 1, 3])
+                if c1.button("✏️ 编辑", key="hold_edit_btn"):
+                    st.session_state.hold_form_mode = "edit"
+                    st.session_state.hold_edit_id = sel_id
+                    st.rerun()
+                if c2.button("💰 处置" if can_disp else "💰 处置", key="hold_disp_btn", disabled=not can_disp, help="处置该持仓" if can_disp else "仅已到期/提前赎回可处置"):
+                    st.session_state.disp_prefill_holding = sel_id
+                    st.session_state.disp_form_mode = "add"
+                    st.session_state.disp_trigger_tab = "holdings"
+                    st.rerun()
+                if c3.button("🗑 删除", key="hold_del_btn"):
+                    st.session_state.hold_confirm_del = sel_id
+                    st.rerun()
             else:
                 st.info("暂无持仓，点击上方「＋ 新增持仓」开始录入")
 
@@ -693,30 +698,30 @@ with tabs[3]:
                 st.caption(f"当前：期限 {(date.fromisoformat(compare_h['end_date']) - date.fromisoformat(compare_h['start_date'])).days} 天　|　预期年化 {compare_h['expected_annual_return'] or '—'}%　|　风险 {compare_h['risk_level'] or '—'}")
                 comparable = get_comparable_products(st.session_state.cal_compare_for)
                 if comparable:
-                    chdr = st.columns([2.5, 1.5, 1, 1, 1, 1, 0.8])
-                    chdr[0].markdown("**产品名**")
-                    chdr[1].markdown("**发行方**")
-                    chdr[2].markdown("**期限**")
-                    chdr[3].markdown("**年化**")
-                    chdr[4].markdown("**保本**")
-                    chdr[5].markdown("**风险**")
-                    chdr[6].markdown("**操作**")
-                    st.divider()
+                    cdf_data = []
                     for p in comparable:
-                        crow = st.columns([2.5, 1.5, 1, 1, 1, 1, 0.8])
-                        crow[0].write(p["name"])
-                        crow[1].write(p["issuer"])
-                        crow[2].write(f"{p['term_days']}天")
-                        crow[3].write(p["expected_annual_return"] or "—")
-                        crow[4].write("✅" if p["capital_protected"] else "—")
-                        crow[5].write(p["risk_level"])
-                        if crow[6].button("创建持仓", key=f"cmp_create_{p['id']}"):
-                            st.session_state.hold_form_mode = "add"
-                            st.session_state.hold_edit_id = None
-                            st.session_state.prefill_product_id = p["id"]
-                            st.session_state.cal_compare_for = None
-                            st.success(f"已预填产品「{p['name']}」，请切换到「持仓」标签页完成录入。")
-                            st.rerun()
+                        cdf_data.append({
+                            "产品名": p["name"],
+                            "发行方": p["issuer"],
+                            "期限": f"{p['term_days']}天",
+                            "预期年化": p["expected_annual_return"] or "—",
+                            "保本": "✅" if p["capital_protected"] else "—",
+                            "风险": p["risk_level"],
+                        })
+                    cdf = pd.DataFrame(cdf_data)
+                    st.dataframe(cdf, use_container_width=True, hide_index=True)
+
+                    copts = [f"{p['name']} | {p['issuer']} | {p['term_days']}天 | {p['expected_annual_return'] or '—'}%" for p in comparable]
+                    csel = st.selectbox("选择产品", copts, key="cal_cmp_select", label_visibility="collapsed")
+                    cidx = copts.index(csel)
+                    sel_p = comparable[cidx]
+                    if st.button(f"创建持仓「{sel_p['name']}」", key="cal_cmp_create_btn"):
+                        st.session_state.hold_form_mode = "add"
+                        st.session_state.hold_edit_id = None
+                        st.session_state.prefill_product_id = sel_p["id"]
+                        st.session_state.cal_compare_for = None
+                        st.success(f"已预填产品「{sel_p['name']}」，请切换到「持仓」标签页完成录入。")
+                        st.rerun()
                 else:
                     st.info("产品目录中暂无符合条件的可替换产品。条件：期限相差 ≤ 30 天 + 风险等级相同或更低 + 仍可购买。")
                 if st.button("关闭对比", key="cal_close_cmp"):
@@ -726,21 +731,11 @@ with tabs[3]:
         # ── Upcoming section ──
         if upcoming:
             st.markdown("### 📅 未来到期")
-            hdr = st.columns([2.5, 1.5, 1.2, 0.8, 1.2, 1.2, 1, 0.8, 1.2])
-            hdr[0].markdown("**产品名**")
-            hdr[1].markdown("**账户**")
-            hdr[2].markdown("**本金**")
-            hdr[3].markdown("**币种**")
-            hdr[4].markdown("**到期日**")
-            hdr[5].markdown("**距到期**")
-            hdr[6].markdown("**状态**")
-            hdr[7].markdown("**处置**")
-            hdr[8].markdown("**对比**")
-            st.divider()
+            df_data = []
             for h in upcoming:
                 end_d = date.fromisoformat(h["end_date"])
                 if end_d < today:
-                    days_label = f"—"
+                    days_label = "—"
                 else:
                     days_left = (end_d - today).days
                     if days_left == 0:
@@ -748,28 +743,41 @@ with tabs[3]:
                     elif days_left == 1:
                         days_label = "明天到期"
                     elif days_left <= 7:
-                        days_label = f"🟡 {days_left} 天"
+                        days_label = f"🟡 {days_left}天"
                     else:
-                        days_label = f"{days_left} 天"
+                        days_label = f"{days_left}天"
+                df_data.append({
+                    "产品名": h["product_name"],
+                    "账户": h["account_name"],
+                    "本金": h["principal"],
+                    "币种": h["currency"],
+                    "到期日": h["end_date"],
+                    "距到期": days_label,
+                    "状态": f"{STATUS_LABELS.get(h['status'], '')} {h['status']}",
+                })
+            import pandas as pd
+            df = pd.DataFrame(df_data)
+            st.dataframe(df, use_container_width=True, hide_index=True)
 
-                status_label = f"{STATUS_LABELS.get(h['status'], '')} {h['status']}"
-                can_disp = h["status"] in ("已到期", "提前赎回")
-                row = st.columns([2.5, 1.5, 1.2, 0.8, 1.2, 1.2, 1, 0.8, 1.2])
-                row[0].write(h["product_name"])
-                row[1].write(h["account_name"])
-                row[2].write(h["principal"])
-                row[3].write(h["currency"])
-                row[4].write(h["end_date"])
-                row[5].write(days_label)
-                row[6].write(status_label)
-                if row[7].button("💰" if can_disp else "—", key=f"cal_up_disp_{h['id']}", disabled=not can_disp):
-                    st.session_state.disp_prefill_holding = h["id"]
-                    st.session_state.disp_form_mode = "add"
-                    st.session_state.disp_trigger_tab = "calendar"
-                    st.rerun()
-                if row[8].button("🔍", key=f"cal_up_cmp_{h['id']}"):
-                    st.session_state.cal_compare_for = h["id"]
-                    st.rerun()
+            opts = []
+            for h in upcoming:
+                end_d = date.fromisoformat(h["end_date"])
+                days_left = (end_d - today).days
+                opts.append(f"{'🟡' if 0 <= days_left <= 7 else '  '} {h['product_name']} | {h['account_name']} | {h['principal']} {h['currency']} | {h['end_date']} | {days_left}天")
+            sel = st.selectbox("选择到期项", opts, key="cal_up_select", label_visibility="collapsed")
+            idx = opts.index(sel)
+            sel_h = upcoming[idx]
+            sel_id = sel_h["id"]
+            can_disp = sel_h["status"] in ("已到期", "提前赎回")
+            c1, c2, _ = st.columns([1, 1, 4])
+            if c1.button("💰 处置" if can_disp else "💰 处置", key="cal_up_disp_btn", disabled=not can_disp):
+                st.session_state.disp_prefill_holding = sel_id
+                st.session_state.disp_form_mode = "add"
+                st.session_state.disp_trigger_tab = "calendar"
+                st.rerun()
+            if c2.button("🔍 对比产品", key="cal_up_cmp_btn"):
+                st.session_state.cal_compare_for = sel_id
+                st.rerun()
         else:
             st.info("暂无未来到期的持仓")
 
@@ -986,44 +994,48 @@ with tabs[4]:
     if st.session_state.disp_form_mode is None and st.session_state.disp_confirm_del is None:
         dispositions = get_all_dispositions()
         if dispositions:
-            hdr = st.columns([1.5, 1.2, 1, 1, 1, 0.8, 1.2, 1.2, 0.8, 0.8])
-            hdr[0].markdown("**产品名**")
-            hdr[1].markdown("**处置方式**")
-            hdr[2].markdown("**本金**")
-            hdr[3].markdown("**到手**")
-            hdr[4].markdown("**实际年化**")
-            hdr[5].markdown("**偏离**")
-            hdr[6].markdown("**日期**")
-            hdr[7].markdown("**备注**")
-            hdr[8].markdown("**编辑**")
-            hdr[9].markdown("**删除**")
-            st.divider()
+            df_data = []
             for d in dispositions:
                 dev = d["deviation"]
                 if dev is not None:
                     dev_f = float(dev)
-                    dev_str = f"{'+' if dev_f > 0 else ''}{dev_f:.2f}%"
-                    dev_disp = f"🟢 {dev_str}" if dev_f >= 0 else f"🔴 {dev_str}"
+                    dev_disp = f"{'+' if dev_f > 0 else ''}{dev_f:.2f}%"
                 else:
                     dev_disp = "—"
                 ar = d["actual_annual_return"]
                 return_str = f"{float(ar):.2f}%" if ar else "—"
-                row = st.columns([1.5, 1.2, 1, 1, 1, 0.8, 1.2, 1.2, 0.8, 0.8])
-                row[0].write(d["product_name"])
-                row[1].write(d["disposition_type"])
-                row[2].write(d.get("principal", "—"))
-                row[3].write(d["actual_amount"])
-                row[4].write(return_str)
-                row[5].write(dev_disp)
-                row[6].write(d["disposition_date"])
-                row[7].write(d["notes"] or "—")
-                if row[8].button("✏️", key=f"dedit_{d['id']}"):
-                    st.session_state.disp_form_mode = "edit"
-                    st.session_state.disp_edit_id = d["id"]
-                    st.rerun()
-                if row[9].button("🗑", key=f"ddel_{d['id']}"):
-                    st.session_state.disp_confirm_del = d["id"]
-                    st.rerun()
+                df_data.append({
+                    "产品名": d["product_name"],
+                    "处置方式": d["disposition_type"],
+                    "本金": d.get("principal", "—"),
+                    "到手金额": d["actual_amount"],
+                    "实际年化": return_str,
+                    "偏离": dev_disp,
+                    "日期": d["disposition_date"],
+                    "备注": d["notes"] or "",
+                })
+            import pandas as pd
+            df = pd.DataFrame(df_data)
+            st.dataframe(df, use_container_width=True, hide_index=True)
+
+            opts = []
+            for d in dispositions:
+                dev = d["deviation"]
+                dev_tag = ""
+                if dev is not None:
+                    dev_tag = f" | {'🟢' if float(dev) >= 0 else '🔴'}{float(dev):+.2f}%"
+                opts.append(f"{d['product_name']} | {d['disposition_type']} | 到手 {d['actual_amount']}{dev_tag} | {d['disposition_date']}")
+            sel = st.selectbox("选择处置记录", opts, key="disp_select", label_visibility="collapsed")
+            idx = opts.index(sel)
+            sel_id = dispositions[idx]["id"]
+            c1, c2, _ = st.columns([1, 1, 4])
+            if c1.button("✏️ 编辑", key="disp_edit_btn"):
+                st.session_state.disp_form_mode = "edit"
+                st.session_state.disp_edit_id = sel_id
+                st.rerun()
+            if c2.button("🗑 删除", key="disp_del_btn"):
+                st.session_state.disp_confirm_del = sel_id
+                st.rerun()
         else:
             st.info("暂无处置记录。当持仓到期或提前赎回后，在此录入处置结果。")
 
@@ -1198,42 +1210,44 @@ with tabs[5]:
 
             st.caption(f"共 {len(products)} 条记录")
 
-            hdr = st.columns([2, 1.5, 1.5, 0.8, 0.8, 1, 0.8, 0.8, 0.8, 1])
-            hdr[0].markdown("**产品名**")
-            hdr[1].markdown("**发行方**")
-            hdr[2].markdown("**类型**")
-            hdr[3].markdown("**风险**")
-            hdr[4].markdown("**期限**")
-            hdr[5].markdown("**年化**")
-            hdr[6].markdown("**保本**")
-            hdr[7].markdown("**可购**")
-            hdr[8].markdown("**编辑**")
-            hdr[9].markdown("**操作**")
-            st.divider()
+            df_data = []
             for p in products:
-                row = st.columns([2, 1.5, 1.5, 0.8, 0.8, 1, 0.8, 0.8, 0.8, 1])
-                row[0].write(p["name"])
-                row[1].write(p["issuer"])
-                row[2].write(p["product_type"])
-                row[3].write(p["risk_level"])
-                row[4].write(f"{p['term_days']}天")
-                row[5].write(p["expected_annual_return"] or "—")
-                row[6].write("✅" if p["capital_protected"] else "—")
-                row[7].write("✅" if p["still_available"] else "已下架")
-                if row[8].button("✏️", key=f"pedit_{p['id']}"):
-                    st.session_state.prod_form_mode = "edit"
-                    st.session_state.prod_edit_id = p["id"]
+                df_data.append({
+                    "产品名": p["name"],
+                    "发行方": p["issuer"],
+                    "类型": p["product_type"],
+                    "风险": p["risk_level"],
+                    "期限": f"{p['term_days']}天",
+                    "年化": p["expected_annual_return"] or "—",
+                    "保本": "✅" if p["capital_protected"] else "—",
+                    "可购": "✅" if p["still_available"] else "已下架",
+                })
+            import pandas as pd
+            pdf = pd.DataFrame(df_data)
+            st.dataframe(pdf, use_container_width=True, hide_index=True)
+
+            opts = []
+            for p in products:
+                opts.append(f"{p['name']} | {p['issuer']} | {p['product_type']} | {p['risk_level']} | {p['term_days']}天 | {'可购' if p['still_available'] else '已下架'}")
+            sel = st.selectbox("选择产品", opts, key="prod_select", label_visibility="collapsed")
+            idx = opts.index(sel)
+            sel_p = products[idx]
+            sel_id = sel_p["id"]
+            c1, c2, _ = st.columns([1, 1, 4])
+            if c1.button("✏️ 编辑", key="prod_edit_btn"):
+                st.session_state.prod_form_mode = "edit"
+                st.session_state.prod_edit_id = sel_id
+                st.rerun()
+            if sel_p["still_available"]:
+                if c2.button("创建持仓", key="prod_create_btn"):
+                    st.session_state.hold_form_mode = "add"
+                    st.session_state.hold_edit_id = None
+                    st.session_state.prefill_product_id = sel_p["id"]
+                    st.success(f"已预填产品「{sel_p['name']}」的数据，请切换到「持仓」标签页完成录入。")
+            else:
+                if c2.button("🗑 删除", key="prod_del_btn"):
+                    st.session_state.prod_confirm_del = sel_id
                     st.rerun()
-                if p["still_available"]:
-                    if row[9].button("创建持仓", key=f"pcreate_{p['id']}"):
-                        st.session_state.hold_form_mode = "add"
-                        st.session_state.hold_edit_id = None
-                        st.session_state.prefill_product_id = p["id"]
-                        st.success(f"已预填产品「{p['name']}」的数据，请切换到「持仓」标签页完成录入。")
-                else:
-                    if row[9].button("🗑", key=f"pdel_{p['id']}"):
-                        st.session_state.prod_confirm_del = p["id"]
-                        st.rerun()
         else:
             st.info("暂无产品，点击上方「＋ 新增产品」开始录入。在银行 App 看到想买的产品时，花 30 秒录进来。")
 
@@ -1393,34 +1407,33 @@ with tabs[6]:
         else:
             events = get_all_cashflow_events()
             if events:
-                hdr = st.columns([1.2, 0.8, 1.2, 1, 0.8, 1.5, 1, 0.8, 0.8])
-                hdr[0].markdown("**日期**")
-                hdr[1].markdown("**类型**")
-                hdr[2].markdown("**账户**")
-                hdr[3].markdown("**金额**")
-                hdr[4].markdown("**币种**")
-                hdr[5].markdown("**名称**")
-                hdr[6].markdown("**用途**")
-                hdr[7].markdown("**编辑**")
-                hdr[8].markdown("**删除**")
-                st.divider()
+                df_data = []
                 for e in events:
-                    type_label = "🟢 收入" if e["event_type"] == "收入" else "🔴 支出"
-                    row = st.columns([1.2, 0.8, 1.2, 1, 0.8, 1.5, 1, 0.8, 0.8])
-                    row[0].write(e["event_date"])
-                    row[1].write(type_label)
-                    row[2].write(e["account_name"] or "—")
-                    row[3].write(e["amount"])
-                    row[4].write(e["currency"])
-                    row[5].write(e["name"])
-                    row[6].write(e["notes"] or "—")
-                    if row[7].button("✏️", key=f"cfedit_{e['id']}"):
-                        st.session_state.cf_form_mode = "edit"
-                        st.session_state.cf_edit_id = e["id"]
-                        st.rerun()
-                    if row[8].button("🗑", key=f"cfdel_{e['id']}"):
-                        st.session_state.cf_confirm_del = e["id"]
-                        st.rerun()
+                    df_data.append({
+                        "日期": e["event_date"],
+                        "类型": f"🟢 收入" if e["event_type"] == "收入" else "🔴 支出",
+                        "账户": e["account_name"] or "—",
+                        "金额": e["amount"],
+                        "币种": e["currency"],
+                        "名称": e["name"],
+                        "用途": e["notes"] or "—",
+                    })
+                import pandas as pd
+                df = pd.DataFrame(df_data)
+                st.dataframe(df, use_container_width=True, hide_index=True)
+
+                opts = [f"{e['event_date']} | {'🟢' if e['event_type'] == '收入' else '🔴'}{e['event_type']} | {e['name']} | {e['amount']} {e['currency']}" for e in events]
+                sel = st.selectbox("选择现金流记录", opts, key="cf_select", label_visibility="collapsed")
+                idx = opts.index(sel)
+                sel_id = events[idx]["id"]
+                c1, c2, _ = st.columns([1, 1, 4])
+                if c1.button("✏️ 编辑", key="cf_edit_btn"):
+                    st.session_state.cf_form_mode = "edit"
+                    st.session_state.cf_edit_id = sel_id
+                    st.rerun()
+                if c2.button("🗑 删除", key="cf_del_btn"):
+                    st.session_state.cf_confirm_del = sel_id
+                    st.rerun()
             else:
                 st.info("暂无现金流记录")
 
