@@ -36,10 +36,10 @@ DISPOSITION_TYPES = ["续投同款", "赎回到活期", "换其他产品", "部�
 RISK_LEVELS = ["PR1", "PR2", "PR3"]
 STATUS_LABELS = {"持有中": "🟢", "已到期": "🟠", "提前赎回": "⚪", "已处置": "✅"}
 
-tabs = st.tabs(["总览", "账户", "持仓", "到期日历", "处置记录", "产品目录", "现金流", "设置"])
+tabs = st.tabs(["看板", "资产", "日历", "记录", "管理"])
 
 # ═══════════════════════════════════════════
-# 总览
+# 看板
 # ═══════════════════════════════════════════
 with tabs[0]:
     st.subheader("总资产看板")
@@ -133,10 +133,10 @@ with tabs[0]:
             st.caption("暂无数据")
 
 # ═══════════════════════════════════════════
-# 账户管理
+# 资产
 # ═══════════════════════════════════════════
 with tabs[1]:
-    st.subheader("账户管理")
+    st.subheader("账户")
 
     if "acct_form_mode" not in st.session_state:
         st.session_state.acct_form_mode = None
@@ -303,10 +303,7 @@ with tabs[1]:
         else:
             st.info("暂无账户，点击上方「＋ 新增账户」开始录入")
 
-# ═══════════════════════════════════════════
-# 持仓管理
-# ═══════════════════════════════════════════
-with tabs[2]:
+    st.divider()
     st.subheader("持仓管理")
 
     if "hold_form_mode" not in st.session_state:
@@ -643,8 +640,8 @@ with tabs[2]:
                     st.session_state.disp_trigger_tab = None
                     st.rerun()
 
-# ── 到期日历 ──
-with tabs[3]:
+# ── 日历 ──
+with tabs[2]:
     st.subheader("到期日历")
 
     today = date.today()
@@ -841,8 +838,8 @@ with tabs[3]:
                     st.session_state.disp_trigger_tab = None
                     st.rerun()
 
-# ── 处置记录 ──
-with tabs[4]:
+# ── 记录 ──
+with tabs[3]:
     st.subheader("处置记录")
 
     if "disp_form_mode" not in st.session_state:
@@ -1039,8 +1036,8 @@ with tabs[4]:
         else:
             st.info("暂无处置记录。当持仓到期或提前赎回后，在此录入处置结果。")
 
-# ── 产品目录 ──
-with tabs[5]:
+# ── 管理（产品目录）──
+with tabs[4]:
     st.subheader("产品目录")
 
     if "prod_form_mode" not in st.session_state:
@@ -1251,8 +1248,9 @@ with tabs[5]:
         else:
             st.info("暂无产品，点击上方「＋ 新增产品」开始录入。在银行 App 看到想买的产品时，花 30 秒录进来。")
 
-# ── 现金流 ──
-with tabs[6]:
+# ── 记录（现金流）──
+with tabs[3]:
+    st.divider()
     st.subheader("现金流事件")
 
     if "cf_form_mode" not in st.session_state:
@@ -1437,8 +1435,9 @@ with tabs[6]:
             else:
                 st.info("暂无现金流记录")
 
-# ── 设置 ──
-with tabs[7]:
+# ── 管理（设置）──
+with tabs[4]:
+    st.divider()
     st.subheader("设置")
 
     # ── 活期水位线 ──
