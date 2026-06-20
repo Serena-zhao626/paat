@@ -42,95 +42,93 @@ tabs = st.tabs(["看板", "资产", "日历", "记录", "管理"])
 # 看板
 # ═══════════════════════════════════════════
 with tabs[0]:
-    st.subheader("总资产看板")
-
-    d = get_dashboard_data()
-
-    # currency view toggle
     if "currency_view" not in st.session_state:
         st.session_state.currency_view = "cny"
-    view = st.radio("计价方式", ["按人民币计价 (¥)", "按各币种原值展示"],
-                    index=0 if st.session_state.currency_view == "cny" else 1,
-                    horizontal=True, key="currency_view_radio")
-    st.session_state.currency_view = "cny" if view == "按人民币计价 (¥)" else "orig"
+
+    d = get_dashboard_data()
+    total = d["total_cny"]
+    free = d["free_cny"]
+    locked = d["locked_cny"]
+    overdue_count = d["overdue_count"]
+    upcoming_count = d["upcoming_count"]
+    upcoming_total = d["upcoming_total_cny"]
+
+    # title row with currency toggle
+    col_title, col_toggle = st.columns([3, 1])
+    with col_title:
+        st.subheader("总资产看板")
+    with col_toggle:
+        view = st.radio("计价", ["¥ CNY", "原币"], index=0 if st.session_state.currency_view == "cny" else 1,
+                        horizontal=True, key="currency_view_radio", label_visibility="collapsed")
+        st.session_state.currency_view = "cny" if view == "¥ CNY" else "orig"
     show_cny = st.session_state.currency_view == "cny"
 
     # missing rates warning
     if d["missing_rates"]:
         st.warning(f"以下汇率未设置：{', '.join(d['missing_rates'])}。外币资产未计入人民币总额。请前往「设置」页填写。")
 
+    # ── Hero: 总资产大数字 ──
+    if show_cny:
+        st.markdown(f"## ¥ {total:,.2f}")
+        st.caption("总资产（人民币）")
+    else:
+        st.markdown("## " + "　".join(f"{c['currency']} {c['amount_orig']:,.2f}" for c in (d["by_currency"] or [])))
+        if not d["by_currency"]:
+            st.caption("暂无数据")
+        st.caption(f"≈ ¥ {total:,.2f}（参考汇率换算）")
+
+    # ── 三列核心指标 ──
+    col_m1, col_m2, col_m3 = st.columns(3)
+    with col_m1:
+        pct = f"{float(free / total * 100):.0f}%" if total > 0 else "0%"
+        st.metric("🟢 可自由支配", f"¥ {free:,.2f}", delta=pct)
+    with col_m2:
+        pct = f"{float(locked / total * 100):.0f}%" if total > 0 else "0%"
+        st.metric("🔒 已锁定", f"¥ {locked:,.2f}", delta=pct)
+    with col_m3:
+        alert_count = overdue_count + upcoming_count
+        alert_delta = f"{overdue_count} 逾期" if overdue_count > 0 else None
+        st.metric("📋 待处理", f"{alert_count} 笔" if alert_count > 0 else "无", delta=alert_delta)
+
     # ── 待办横幅 ──
-    overdue_count = d["overdue_count"]
-    upcoming_count = d["upcoming_count"]
-    upcoming_total = d["upcoming_total_cny"]
     if overdue_count > 0 or upcoming_count > 0:
         banner_parts = []
         if overdue_count > 0:
             banner_parts.append(f"🔴 {overdue_count} 笔持仓已逾期未处置")
         if upcoming_count > 0:
             banner_parts.append(f"🟡 未来 7 天内有 {upcoming_count} 笔到期，合计 {upcoming_total:,.2f} 元")
-        banner_text = "　|　".join(banner_parts)
-        st.warning(banner_text)
+        st.warning("　|　".join(banner_parts))
     else:
         st.success("暂无待处理的到期持仓")
 
-    # ── 总资产大数字 ──
-    total = d["total_cny"]
-    free = d["free_cny"]
-    locked = d["locked_cny"]
+    # ── 水位线 ──
+    exceed = d["exceed_waterline"]
+    if exceed > 0:
+        st.info(f"当前活期 {free:,.2f} 元，超出水位线 {exceed:,.2f} 元，可考虑配置。")
 
-    if show_cny:
-        st.markdown(f"### 总资产（人民币）")
-        st.markdown(f"## ¥ {total:,.2f}")
-        col_free, col_locked = st.columns(2)
-        with col_free:
-            pct = f"{float(free / total * 100):.0f}%" if total > 0 else "0%"
-            st.metric("🟢 可自由支配", f"¥ {free:,.2f}", delta=pct)
-        with col_locked:
-            pct = f"{float(locked / total * 100):.0f}%" if total > 0 else "0%"
-            st.metric("🔒 已锁定", f"¥ {locked:,.2f}", delta=pct)
-        # waterline reminder
-        exceed = d["exceed_waterline"]
-        if exceed > 0:
-            st.info(f"当前活期 {free:,.2f} 元，超出水位线 {exceed:,.2f} 元，可考虑配置。")
-    else:
-        st.markdown("### 总资产（按币种原值）")
-        for c in (d["by_currency"] or []):
-            st.markdown(f"**{c['currency']}**　{c['amount_orig']:,.2f}")
-        if not d["by_currency"]:
-            st.caption("暂无数据")
-        st.caption(f"≈ ¥ {total:,.2f}（参考汇率换算）")
-
-    st.divider()
-
-    # ── 平台分布 & 币种分布 ──
-    col1, col2 = st.columns(2)
-    with col1:
-        st.markdown("**按平台分布**")
-        if d["by_platform"]:
-            platform_sum = sum((p["amount_cny"] for p in d["by_platform"]), Decimal("0"))
-            for p in d["by_platform"]:
-                amt = p["amount_cny"]
-                if show_cny:
+    # ── 分布（收折） ──
+    col_d1, col_d2 = st.columns(2)
+    with col_d1:
+        with st.expander("按平台分布"):
+            if d["by_platform"]:
+                platform_sum = sum((p["amount_cny"] for p in d["by_platform"]), Decimal("0"))
+                for p in d["by_platform"]:
+                    amt = p["amount_cny"]
                     pct = f"{float(amt / total * 100):.0f}%" if total > 0 else "0%"
                     st.text(f"{p['platform']}：¥ {amt:,.2f} ({pct})")
-                else:
-                    st.text(f"{p['platform']}：¥ {amt:,.2f}")
-            st.caption(f"分项合计：¥ {platform_sum:,.2f}　{'✅ 与总资产一致' if abs(platform_sum - total) < Decimal('0.01') else '⚠️ 与总资产不一致'}")
-        else:
-            st.caption("暂无数据")
+                st.caption(f"合计 ¥ {platform_sum:,.2f}　{'✅' if abs(platform_sum - total) < Decimal('0.01') else '⚠️'}")
+            else:
+                st.caption("暂无数据")
 
-    with col2:
-        st.markdown("**按币种分布**")
-        if d["by_currency"]:
-            currency_sum = sum((c["amount_cny"] for c in d["by_currency"]), Decimal("0"))
-            for c in d["by_currency"]:
-                orig = c["amount_orig"]
-                cny = c["amount_cny"]
-                st.text(f"{c['currency']}：{orig:,.2f}（≈ ¥ {cny:,.2f}）")
-            st.caption(f"分项合计：¥ {currency_sum:,.2f}　{'✅ 与总资产一致' if abs(currency_sum - total) < Decimal('0.01') else '⚠️ 与总资产不一致'}")
-        else:
-            st.caption("暂无数据")
+    with col_d2:
+        with st.expander("按币种分布"):
+            if d["by_currency"]:
+                currency_sum = sum((c["amount_cny"] for c in d["by_currency"]), Decimal("0"))
+                for c in d["by_currency"]:
+                    st.text(f"{c['currency']}：{c['amount_orig']:,.2f}（≈ ¥ {c['amount_cny']:,.2f}）")
+                st.caption(f"合计 ¥ {currency_sum:,.2f}　{'✅' if abs(currency_sum - total) < Decimal('0.01') else '⚠️'}")
+            else:
+                st.caption("暂无数据")
 
 # ═══════════════════════════════════════════
 # 资产
