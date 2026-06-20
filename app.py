@@ -6,6 +6,9 @@ from models import (
     get_all_holdings, get_holding,
     insert_holding, update_holding, delete_holding,
     count_dispositions_for_holding, delete_holding_with_dispositions,
+    get_all_dispositions, get_disposition,
+    insert_disposition, update_disposition, delete_disposition,
+    get_comparable_products,
     get_exchange_rates, upsert_exchange_rate,
     get_setting, set_setting,
     export_all_data, import_all_data,
@@ -29,10 +32,11 @@ st.title("个人资产追踪")
 
 CURRENCIES = ["CNY", "GBP", "USD", "EUR"]
 HOLDING_TYPES = ["定期理财", "结构性存款", "现金管理"]
+DISPOSITION_TYPES = ["续投同款", "赎回到活期", "换其他产品", "部分赎回"]
 RISK_LEVELS = ["PR1", "PR2", "PR3"]
 STATUS_LABELS = {"持有中": "🟢", "已到期": "🟠", "提前赎回": "⚪", "已处置": "✅"}
 
-tabs = st.tabs(["总览", "账户", "持仓", "到期日历", "产品目录", "现金流", "设置"])
+tabs = st.tabs(["总览", "账户", "持仓", "到期日历", "处置记录", "产品目录", "现金流", "设置"])
 
 # ═══════════════════════════════════════════
 # 总览
@@ -41,6 +45,15 @@ with tabs[0]:
     st.subheader("总资产看板")
 
     d = get_dashboard_data()
+
+    # currency view toggle
+    if "currency_view" not in st.session_state:
+        st.session_state.currency_view = "cny"
+    view = st.radio("计价方式", ["按人民币计价 (¥)", "按各币种原值展示"],
+                    index=0 if st.session_state.currency_view == "cny" else 1,
+                    horizontal=True, key="currency_view_radio")
+    st.session_state.currency_view = "cny" if view == "按人民币计价 (¥)" else "orig"
+    show_cny = st.session_state.currency_view == "cny"
 
     # missing rates warning
     if d["missing_rates"]:
@@ -65,21 +78,28 @@ with tabs[0]:
     total = d["total_cny"]
     free = d["free_cny"]
     locked = d["locked_cny"]
-    st.markdown(f"### 总资产（人民币）")
-    st.markdown(f"## ¥ {total:,.2f}")
 
-    col_free, col_locked = st.columns(2)
-    with col_free:
-        pct = f"{float(free / total * 100):.0f}%" if total > 0 else "0%"
-        st.metric("🟢 可自由支配", f"¥ {free:,.2f}", delta=pct)
-    with col_locked:
-        pct = f"{float(locked / total * 100):.0f}%" if total > 0 else "0%"
-        st.metric("🔒 已锁定", f"¥ {locked:,.2f}", delta=pct)
-
-    # waterline reminder
-    exceed = d["exceed_waterline"]
-    if exceed > 0:
-        st.info(f"当前活期 {free:,.2f} 元，超出水位线 {exceed:,.2f} 元，可考虑配置。")
+    if show_cny:
+        st.markdown(f"### 总资产（人民币）")
+        st.markdown(f"## ¥ {total:,.2f}")
+        col_free, col_locked = st.columns(2)
+        with col_free:
+            pct = f"{float(free / total * 100):.0f}%" if total > 0 else "0%"
+            st.metric("🟢 可自由支配", f"¥ {free:,.2f}", delta=pct)
+        with col_locked:
+            pct = f"{float(locked / total * 100):.0f}%" if total > 0 else "0%"
+            st.metric("🔒 已锁定", f"¥ {locked:,.2f}", delta=pct)
+        # waterline reminder
+        exceed = d["exceed_waterline"]
+        if exceed > 0:
+            st.info(f"当前活期 {free:,.2f} 元，超出水位线 {exceed:,.2f} 元，可考虑配置。")
+    else:
+        st.markdown("### 总资产（按币种原值）")
+        for c in (d["by_currency"] or []):
+            st.markdown(f"**{c['currency']}**　{c['amount_orig']:,.2f}")
+        if not d["by_currency"]:
+            st.caption("暂无数据")
+        st.caption(f"≈ ¥ {total:,.2f}（参考汇率换算）")
 
     st.divider()
 
@@ -91,8 +111,11 @@ with tabs[0]:
             platform_sum = sum((p["amount_cny"] for p in d["by_platform"]), Decimal("0"))
             for p in d["by_platform"]:
                 amt = p["amount_cny"]
-                pct = f"{float(amt / total * 100):.0f}%" if total > 0 else "0%"
-                st.text(f"{p['platform']}：¥ {amt:,.2f} ({pct})")
+                if show_cny:
+                    pct = f"{float(amt / total * 100):.0f}%" if total > 0 else "0%"
+                    st.text(f"{p['platform']}：¥ {amt:,.2f} ({pct})")
+                else:
+                    st.text(f"{p['platform']}：¥ {amt:,.2f}")
             st.caption(f"分项合计：¥ {platform_sum:,.2f}　{'✅ 与总资产一致' if abs(platform_sum - total) < Decimal('0.01') else '⚠️ 与总资产不一致'}")
         else:
             st.caption("暂无数据")
@@ -514,7 +537,7 @@ with tabs[2]:
         else:
             holdings = get_all_holdings()
             if holdings:
-                hdr = st.columns([2, 1.5, 1.2, 0.8, 1, 1.2, 1.2, 0.8, 0.8, 0.8])
+                hdr = st.columns([2, 1.5, 1.2, 0.8, 1, 1.2, 1.2, 0.8, 0.8, 0.8, 0.8])
                 hdr[0].markdown("**产品名**")
                 hdr[1].markdown("**账户**")
                 hdr[2].markdown("**类型**")
@@ -524,12 +547,13 @@ with tabs[2]:
                 hdr[6].markdown("**到期日**")
                 hdr[7].markdown("**状态**")
                 hdr[8].markdown("**编辑**")
-                hdr[9].markdown("**删除**")
+                hdr[9].markdown("**处置**")
+                hdr[10].markdown("**删除**")
                 st.divider()
                 for h in holdings:
                     status_label = f"{STATUS_LABELS.get(h['status'], '')} {h['status']}"
                     end_date_str = h["end_date"] if h["end_date"] else "—"
-                    row = st.columns([2, 1.5, 1.2, 1, 0.8, 1.2, 1.2, 1, 0.8, 0.8])
+                    row = st.columns([2, 1.5, 1.2, 1, 0.8, 1.2, 1.2, 1, 0.8, 0.8, 0.8])
                     row[0].write(h["product_name"])
                     row[1].write(h["account_name"])
                     row[2].write(h["holding_type"])
@@ -542,11 +566,77 @@ with tabs[2]:
                         st.session_state.hold_form_mode = "edit"
                         st.session_state.hold_edit_id = h["id"]
                         st.rerun()
-                    if row[9].button("🗑", key=f"hdel_{h['id']}"):
+                    can_dispose = h["status"] in ("已到期", "提前赎回")
+                    if row[9].button("💰" if can_dispose else "—", key=f"hdisp_{h['id']}", disabled=not can_dispose, help="处置该持仓" if can_dispose else "仅已到期/提前赎回可处置"):
+                        st.session_state.disp_prefill_holding = h["id"]
+                        st.session_state.disp_form_mode = "add"
+                        st.session_state.disp_trigger_tab = "holdings"
+                        st.rerun()
+                    if row[10].button("🗑", key=f"hdel_{h['id']}"):
                         st.session_state.hold_confirm_del = h["id"]
                         st.rerun()
             else:
                 st.info("暂无持仓，点击上方「＋ 新增持仓」开始录入")
+
+    # inline disposition form for 持仓 tab
+    if st.session_state.get("disp_form_mode") == "add" and st.session_state.get("disp_prefill_holding") and st.session_state.get("disp_trigger_tab") == "holdings":
+        h = get_holding(st.session_state.disp_prefill_holding)
+        if h and h["status"] in ("已到期", "提前赎回"):
+            st.divider()
+            st.markdown("### 💰 处置持仓")
+            with st.form("hold_inline_disp_form"):
+                st.info(f"**{h['product_name']}**　|　本金 {h['principal']} {h['currency']}　|　预期年化 {h['expected_annual_return'] or '—'}%　|　起息 {h['start_date']}　|　到期 {h['end_date'] or '—'}")
+                dt = st.selectbox("处置方式 *", DISPOSITION_TYPES, key="hold_inline_dt")
+                ra = None
+                if dt == "部分赎回":
+                    ra = st.text_input("本次赎回金额 *", key="hold_inline_ra")
+                col_a, col_b = st.columns(2)
+                with col_a:
+                    aa = st.text_input("实际到手金额 *", key="hold_inline_aa")
+                with col_b:
+                    dd = st.date_input("处置日期 *", value=date.today(), key="hold_inline_dd")
+                nt = st.text_input("备注", key="hold_inline_nt")
+                c_save, c_cancel = st.columns([1, 4])
+                with c_save:
+                    sub = st.form_submit_button("保存处置")
+                with c_cancel:
+                    canc = st.form_submit_button("取消")
+                if sub:
+                    errs = []
+                    if not aa.strip():
+                        errs.append("实际到手金额不能为空")
+                    else:
+                        try:
+                            Decimal(aa)
+                        except InvalidOperation:
+                            errs.append("实际到手金额格式不正确")
+                    if dt == "部分赎回":
+                        if not ra or not ra.strip():
+                            errs.append("部分赎回需填写本次赎回金额")
+                        else:
+                            try:
+                                Decimal(ra)
+                            except InvalidOperation:
+                                errs.append("赎回金额格式不正确")
+                    if errs:
+                        for e in errs:
+                            st.error(e)
+                        st.stop()
+                    try:
+                        insert_disposition(st.session_state.disp_prefill_holding, dt, aa.strip(), nt, dd.isoformat(), redeem_amount=ra.strip() if ra else None)
+                        st.success("处置完成，收益已自动计算。")
+                    except ValueError as e:
+                        st.error(str(e))
+                        st.stop()
+                    st.session_state.disp_prefill_holding = None
+                    st.session_state.disp_form_mode = None
+                    st.session_state.disp_trigger_tab = None
+                    st.rerun()
+                if canc:
+                    st.session_state.disp_prefill_holding = None
+                    st.session_state.disp_form_mode = None
+                    st.session_state.disp_trigger_tab = None
+                    st.rerun()
 
 # ── 到期日历 ──
 with tabs[3]:
@@ -555,6 +645,8 @@ with tabs[3]:
     today = date.today()
     holdings = get_all_holdings()
     dated = [h for h in holdings if h["end_date"]]
+    if "cal_compare_for" not in st.session_state:
+        st.session_state.cal_compare_for = None
 
     if not dated:
         st.info("暂无有到期日的持仓。现金管理类（零钱通/余额宝）无固定到期日，不在此显示。")
@@ -570,20 +662,71 @@ with tabs[3]:
             st.markdown("### 🔴 已逾期未处置")
             for h in overdue:
                 days_overdue = (today - date.fromisoformat(h["end_date"])).days
-                st.error(
-                    f"**{h['product_name']}**　|　"
-                    f"{h['account_name']}　|　"
-                    f"本金 {h['principal']} {h['currency']}　|　"
-                    f"到期日 {h['end_date']}　|　"
-                    f"已逾期 **{days_overdue}** 天未处置"
-                )
+                c_err, c_btn, c_comp = st.columns([5, 1, 1.3])
+                with c_err:
+                    st.error(
+                        f"**{h['product_name']}**　|　"
+                        f"{h['account_name']}　|　"
+                        f"本金 {h['principal']} {h['currency']}　|　"
+                        f"到期日 {h['end_date']}　|　"
+                        f"已逾期 **{days_overdue}** 天未处置"
+                    )
+                with c_btn:
+                    if st.button("💰 处置", key=f"cal_disp_{h['id']}"):
+                        st.session_state.disp_prefill_holding = h["id"]
+                        st.session_state.disp_form_mode = "add"
+                        st.session_state.disp_trigger_tab = "calendar"
+                        st.rerun()
+                with c_comp:
+                    if st.button("🔍 对比产品", key=f"cal_cmp_{h['id']}"):
+                        st.session_state.cal_compare_for = h["id"]
+                        st.rerun()
         else:
             st.success("没有逾期未处置的持仓")
+
+        # ── Product comparison section ──
+        if st.session_state.cal_compare_for:
+            st.divider()
+            compare_h = get_holding(st.session_state.cal_compare_for)
+            if compare_h:
+                st.markdown(f"### 🔍 可替换产品对比 — 「{compare_h['product_name']}」")
+                st.caption(f"当前：期限 {(date.fromisoformat(compare_h['end_date']) - date.fromisoformat(compare_h['start_date'])).days} 天　|　预期年化 {compare_h['expected_annual_return'] or '—'}%　|　风险 {compare_h['risk_level'] or '—'}")
+                comparable = get_comparable_products(st.session_state.cal_compare_for)
+                if comparable:
+                    chdr = st.columns([2.5, 1.5, 1, 1, 1, 1, 0.8])
+                    chdr[0].markdown("**产品名**")
+                    chdr[1].markdown("**发行方**")
+                    chdr[2].markdown("**期限**")
+                    chdr[3].markdown("**年化**")
+                    chdr[4].markdown("**保本**")
+                    chdr[5].markdown("**风险**")
+                    chdr[6].markdown("**操作**")
+                    st.divider()
+                    for p in comparable:
+                        crow = st.columns([2.5, 1.5, 1, 1, 1, 1, 0.8])
+                        crow[0].write(p["name"])
+                        crow[1].write(p["issuer"])
+                        crow[2].write(f"{p['term_days']}天")
+                        crow[3].write(p["expected_annual_return"] or "—")
+                        crow[4].write("✅" if p["capital_protected"] else "—")
+                        crow[5].write(p["risk_level"])
+                        if crow[6].button("创建持仓", key=f"cmp_create_{p['id']}"):
+                            st.session_state.hold_form_mode = "add"
+                            st.session_state.hold_edit_id = None
+                            st.session_state.prefill_product_id = p["id"]
+                            st.session_state.cal_compare_for = None
+                            st.success(f"已预填产品「{p['name']}」，请切换到「持仓」标签页完成录入。")
+                            st.rerun()
+                else:
+                    st.info("产品目录中暂无符合条件的可替换产品。条件：期限相差 ≤ 30 天 + 风险等级相同或更低 + 仍可购买。")
+                if st.button("关闭对比", key="cal_close_cmp"):
+                    st.session_state.cal_compare_for = None
+                    st.rerun()
 
         # ── Upcoming section ──
         if upcoming:
             st.markdown("### 📅 未来到期")
-            hdr = st.columns([2.5, 1.5, 1.2, 0.8, 1.2, 1.2, 1])
+            hdr = st.columns([2.5, 1.5, 1.2, 0.8, 1.2, 1.2, 1, 0.8, 1.2])
             hdr[0].markdown("**产品名**")
             hdr[1].markdown("**账户**")
             hdr[2].markdown("**本金**")
@@ -591,6 +734,8 @@ with tabs[3]:
             hdr[4].markdown("**到期日**")
             hdr[5].markdown("**距到期**")
             hdr[6].markdown("**状态**")
+            hdr[7].markdown("**处置**")
+            hdr[8].markdown("**对比**")
             st.divider()
             for h in upcoming:
                 end_d = date.fromisoformat(h["end_date"])
@@ -608,7 +753,8 @@ with tabs[3]:
                         days_label = f"{days_left} 天"
 
                 status_label = f"{STATUS_LABELS.get(h['status'], '')} {h['status']}"
-                row = st.columns([2.5, 1.5, 1.2, 0.8, 1.2, 1.2, 1])
+                can_disp = h["status"] in ("已到期", "提前赎回")
+                row = st.columns([2.5, 1.5, 1.2, 0.8, 1.2, 1.2, 1, 0.8, 1.2])
                 row[0].write(h["product_name"])
                 row[1].write(h["account_name"])
                 row[2].write(h["principal"])
@@ -616,11 +762,273 @@ with tabs[3]:
                 row[4].write(h["end_date"])
                 row[5].write(days_label)
                 row[6].write(status_label)
+                if row[7].button("💰" if can_disp else "—", key=f"cal_up_disp_{h['id']}", disabled=not can_disp):
+                    st.session_state.disp_prefill_holding = h["id"]
+                    st.session_state.disp_form_mode = "add"
+                    st.session_state.disp_trigger_tab = "calendar"
+                    st.rerun()
+                if row[8].button("🔍", key=f"cal_up_cmp_{h['id']}"):
+                    st.session_state.cal_compare_for = h["id"]
+                    st.rerun()
         else:
             st.info("暂无未来到期的持仓")
 
-# ── 产品目录 ──
+    # inline disposition form for calendar tab
+    if st.session_state.get("disp_form_mode") == "add" and st.session_state.get("disp_prefill_holding") and st.session_state.get("disp_trigger_tab") == "calendar":
+        h = get_holding(st.session_state.disp_prefill_holding)
+        if h and h["status"] in ("已到期", "提前赎回"):
+            st.divider()
+            st.markdown("### 💰 处置持仓")
+            with st.form("cal_inline_disp_form"):
+                st.info(f"**{h['product_name']}**　|　本金 {h['principal']} {h['currency']}　|　预期年化 {h['expected_annual_return'] or '—'}%　|　起息 {h['start_date']}　|　到期 {h['end_date'] or '—'}")
+                dt = st.selectbox("处置方式 *", DISPOSITION_TYPES, key="cal_inline_dt")
+                ra = None
+                if dt == "部分赎回":
+                    ra = st.text_input("本次赎回金额 *", key="cal_inline_ra")
+                col_a, col_b = st.columns(2)
+                with col_a:
+                    aa = st.text_input("实际到手金额 *", key="cal_inline_aa")
+                with col_b:
+                    dd = st.date_input("处置日期 *", value=date.today(), key="cal_inline_dd")
+                nt = st.text_input("备注", key="cal_inline_nt")
+                c_save, c_cancel = st.columns([1, 4])
+                with c_save:
+                    sub = st.form_submit_button("保存处置")
+                with c_cancel:
+                    canc = st.form_submit_button("取消")
+                if sub:
+                    errs = []
+                    if not aa.strip():
+                        errs.append("实际到手金额不能为空")
+                    else:
+                        try:
+                            Decimal(aa)
+                        except InvalidOperation:
+                            errs.append("实际到手金额格式不正确")
+                    if dt == "部分赎回":
+                        if not ra or not ra.strip():
+                            errs.append("部分赎回需填写本次赎回金额")
+                        else:
+                            try:
+                                Decimal(ra)
+                            except InvalidOperation:
+                                errs.append("赎回金额格式不正确")
+                    if errs:
+                        for e in errs:
+                            st.error(e)
+                        st.stop()
+                    try:
+                        insert_disposition(st.session_state.disp_prefill_holding, dt, aa.strip(), nt, dd.isoformat(), redeem_amount=ra.strip() if ra else None)
+                        st.success("处置完成，收益已自动计算。")
+                    except ValueError as e:
+                        st.error(str(e))
+                        st.stop()
+                    st.session_state.disp_prefill_holding = None
+                    st.session_state.disp_form_mode = None
+                    st.session_state.disp_trigger_tab = None
+                    st.rerun()
+                if canc:
+                    st.session_state.disp_prefill_holding = None
+                    st.session_state.disp_form_mode = None
+                    st.session_state.disp_trigger_tab = None
+                    st.rerun()
+
+# ── 处置记录 ──
 with tabs[4]:
+    st.subheader("处置记录")
+
+    if "disp_form_mode" not in st.session_state:
+        st.session_state.disp_form_mode = None
+    if "disp_edit_id" not in st.session_state:
+        st.session_state.disp_edit_id = None
+    if "disp_confirm_del" not in st.session_state:
+        st.session_state.disp_confirm_del = None
+    if "disp_prefill_holding" not in st.session_state:
+        st.session_state.disp_prefill_holding = None
+    if "disp_trigger_tab" not in st.session_state:
+        st.session_state.disp_trigger_tab = None  # "holdings" | "calendar" | "disposition"
+
+    def show_disposition_form(mode):
+        if mode == "edit" and st.session_state.disp_edit_id:
+            d = get_disposition(st.session_state.disp_edit_id)
+        else:
+            d = None
+        prefill_id = st.session_state.get("disp_prefill_holding")
+        if d:
+            h = get_holding(d["holding_id"])
+        elif prefill_id:
+            h = get_holding(prefill_id)
+        else:
+            h = None
+
+        with st.form("disposition_form"):
+            st.markdown("**新增处置**" if mode == "add" else "**编辑处置**")
+            if h and mode == "add":
+                st.info(f"处置持仓：**{h['product_name']}**　|　本金 {h['principal']} {h['currency']}　|　预期年化 {h['expected_annual_return'] or '—'}%　|　起息 {h['start_date']}")
+
+            holdings = get_all_holdings()
+            eligible = [h_ for h_ in holdings if h_["status"] != "已处置"]
+            holding_options = {f"{h_['product_name']} ({h_['account_name']}, {h_['principal']} {h_['currency']})": h_["id"] for h_ in eligible}
+            if not holding_options:
+                st.error("暂无可处置的持仓")
+                st.stop()
+
+            if mode == "add" and prefill_id:
+                current_key = next((k for k, v in holding_options.items() if v == prefill_id), list(holding_options.keys())[0])
+            elif d:
+                current_key = next((k for k, v in holding_options.items() if v == d["holding_id"]), list(holding_options.keys())[0])
+            else:
+                current_key = list(holding_options.keys())[0]
+            holding_label = st.selectbox("关联持仓 *", list(holding_options.keys()), index=list(holding_options.keys()).index(current_key))
+            holding_id = holding_options[holding_label]
+
+            idx_dt = DISPOSITION_TYPES.index(d["disposition_type"]) if d else 0
+            disposition_type = st.selectbox("处置方式 *", DISPOSITION_TYPES, index=idx_dt)
+
+            redeem_amount = None
+            if disposition_type == "部分赎回":
+                redeem_amount = st.text_input("本次赎回金额 *", value=d["redeem_amount"] if d else "", help="从该持仓本金中赎回的金额")
+
+            col1, col2 = st.columns(2)
+            with col1:
+                actual_amount = st.text_input("实际到手金额 *", value=d["actual_amount"] if d else "", help="赎回实际拿到的总金额（含收益）")
+            with col2:
+                disp_date = st.date_input("处置日期 *", value=date.fromisoformat(d["disposition_date"]) if (d and d.get("disposition_date")) else date.today())
+
+            notes = st.text_input("备注", value=d["notes"] if (d and d.get("notes")) else "", help="如'当时觉得利率要降所以锁了长期，结果猜对了'")
+
+            col_save, col_cancel = st.columns([1, 4])
+            with col_save:
+                submitted = st.form_submit_button("保存")
+            with col_cancel:
+                cancelled = st.form_submit_button("取消")
+
+            if submitted:
+                errors = []
+                if not actual_amount.strip():
+                    errors.append("实际到手金额不能为空")
+                else:
+                    try:
+                        Decimal(actual_amount)
+                    except InvalidOperation:
+                        errors.append("实际到手金额格式不正确")
+                if disposition_type == "部分赎回":
+                    if not redeem_amount or not redeem_amount.strip():
+                        errors.append("部分赎回需填写本次赎回金额")
+                    else:
+                        try:
+                            Decimal(redeem_amount)
+                        except InvalidOperation:
+                            errors.append("赎回金额格式不正确")
+                if errors:
+                    for e in errors:
+                        st.error(e)
+                    st.stop()
+
+                try:
+                    if mode == "add":
+                        insert_disposition(holding_id, disposition_type, actual_amount.strip(), notes, disp_date.isoformat(), redeem_amount=redeem_amount.strip() if redeem_amount else None)
+                        st.success("处置记录已保存，收益已自动计算。")
+                    else:
+                        update_disposition(st.session_state.disp_edit_id, disposition_type, actual_amount.strip(), notes, disp_date.isoformat(), redeem_amount=redeem_amount.strip() if redeem_amount else None)
+                        st.success("处置记录已更新。")
+                except ValueError as e:
+                    st.error(str(e))
+                    st.stop()
+                st.session_state.disp_form_mode = None
+                st.session_state.disp_edit_id = None
+                st.session_state.disp_prefill_holding = None
+                st.session_state.disp_trigger_tab = None
+                st.rerun()
+
+            if cancelled:
+                st.session_state.disp_form_mode = None
+                st.session_state.disp_edit_id = None
+                st.session_state.disp_prefill_holding = None
+                st.session_state.disp_trigger_tab = None
+                st.rerun()
+
+    def show_disp_delete(disp_id):
+        d = get_disposition(disp_id)
+        if not d:
+            st.session_state.disp_confirm_del = None
+            st.rerun()
+        st.warning(f"确认删除「{d['product_name']}」的处置记录？")
+        c1, c2, c3 = st.columns([1, 1, 4])
+        if c1.button("确认删除", key="confirm_disp_del"):
+            delete_disposition(disp_id)
+            st.success("已删除处置记录")
+            st.session_state.disp_confirm_del = None
+            st.rerun()
+        if c2.button("取消", key="cancel_disp_del"):
+            st.session_state.disp_confirm_del = None
+            st.rerun()
+
+    # prefill from other tabs
+    if st.session_state.get("disp_prefill_holding") and st.session_state.disp_form_mode is None:
+        st.session_state.disp_form_mode = "add"
+        st.rerun()
+
+    if st.session_state.disp_form_mode is None and st.session_state.disp_confirm_del is None:
+        eligible_count = sum(1 for h_ in get_all_holdings() if h_["status"] != "已处置")
+        if eligible_count > 0 and st.button("＋ 新增处置"):
+            st.session_state.disp_form_mode = "add"
+            st.session_state.disp_prefill_holding = None
+            st.session_state.disp_trigger_tab = "disposition"
+            st.rerun()
+
+    if st.session_state.disp_form_mode in ("add", "edit"):
+        show_disposition_form(st.session_state.disp_form_mode)
+
+    if st.session_state.disp_confirm_del is not None:
+        show_disp_delete(st.session_state.disp_confirm_del)
+
+    if st.session_state.disp_form_mode is None and st.session_state.disp_confirm_del is None:
+        dispositions = get_all_dispositions()
+        if dispositions:
+            hdr = st.columns([1.5, 1.2, 1, 1, 1, 0.8, 1.2, 1.2, 0.8, 0.8])
+            hdr[0].markdown("**产品名**")
+            hdr[1].markdown("**处置方式**")
+            hdr[2].markdown("**本金**")
+            hdr[3].markdown("**到手**")
+            hdr[4].markdown("**实际年化**")
+            hdr[5].markdown("**偏离**")
+            hdr[6].markdown("**日期**")
+            hdr[7].markdown("**备注**")
+            hdr[8].markdown("**编辑**")
+            hdr[9].markdown("**删除**")
+            st.divider()
+            for d in dispositions:
+                dev = d["deviation"]
+                if dev is not None:
+                    dev_f = float(dev)
+                    dev_str = f"{'+' if dev_f > 0 else ''}{dev_f:.2f}%"
+                    dev_disp = f"🟢 {dev_str}" if dev_f >= 0 else f"🔴 {dev_str}"
+                else:
+                    dev_disp = "—"
+                ar = d["actual_annual_return"]
+                return_str = f"{float(ar):.2f}%" if ar else "—"
+                row = st.columns([1.5, 1.2, 1, 1, 1, 0.8, 1.2, 1.2, 0.8, 0.8])
+                row[0].write(d["product_name"])
+                row[1].write(d["disposition_type"])
+                row[2].write(d.get("principal", "—"))
+                row[3].write(d["actual_amount"])
+                row[4].write(return_str)
+                row[5].write(dev_disp)
+                row[6].write(d["disposition_date"])
+                row[7].write(d["notes"] or "—")
+                if row[8].button("✏️", key=f"dedit_{d['id']}"):
+                    st.session_state.disp_form_mode = "edit"
+                    st.session_state.disp_edit_id = d["id"]
+                    st.rerun()
+                if row[9].button("🗑", key=f"ddel_{d['id']}"):
+                    st.session_state.disp_confirm_del = d["id"]
+                    st.rerun()
+        else:
+            st.info("暂无处置记录。当持仓到期或提前赎回后，在此录入处置结果。")
+
+# ── 产品目录 ──
+with tabs[5]:
     st.subheader("产品目录")
 
     if "prod_form_mode" not in st.session_state:
@@ -830,7 +1238,7 @@ with tabs[4]:
             st.info("暂无产品，点击上方「＋ 新增产品」开始录入。在银行 App 看到想买的产品时，花 30 秒录进来。")
 
 # ── 现金流 ──
-with tabs[5]:
+with tabs[6]:
     st.subheader("现金流事件")
 
     if "cf_form_mode" not in st.session_state:
@@ -1017,7 +1425,7 @@ with tabs[5]:
                 st.info("暂无现金流记录")
 
 # ── 设置 ──
-with tabs[6]:
+with tabs[7]:
     st.subheader("设置")
 
     # ── 活期水位线 ──

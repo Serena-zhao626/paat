@@ -253,6 +253,204 @@ def delete_holding_with_dispositions(holding_id):
     conn.close()
 
 
+# ── Disposition CRUD ──
+
+def _calc_return(effective_principal, actual_amount, start_date, end_date,
+                 expected_annual_return=None, holding_type=None, exp_min=None, exp_max=None):
+    """Calculate actual annual return%, deviation, and zone (structural deposits only).
+    Returns (actual_annual_pct, deviation_pct, zone).
+    Zone is 'below'/'within'/'above' for structural deposits, None otherwise.
+    """
+    from decimal import Decimal, InvalidOperation
+    try:
+        p = Decimal(str(effective_principal))
+        a = Decimal(str(actual_amount))
+        s = date.fromisoformat(start_date)
+        e = date.fromisoformat(end_date)
+        days = (e - s).days
+    except (InvalidOperation, ValueError, TypeError):
+        return None, None, None
+    if days <= 0 or p <= 0:
+        return None, None, None
+    days_d = Decimal(str(days))
+    year = Decimal('365')
+    actual_annual = ((a - p) / p / days_d * year * 100).quantize(Decimal('0.01'))
+
+    deviation = None
+    if expected_annual_return:
+        try:
+            deviation = (actual_annual - Decimal(str(expected_annual_return))).quantize(Decimal('0.01'))
+        except InvalidOperation:
+            pass
+
+    zone = None
+    if holding_type == '结构性存款' and exp_min and exp_max:
+        try:
+            lo = Decimal(str(exp_min))
+            hi = Decimal(str(exp_max))
+            if actual_annual < lo:
+                zone = 'below'
+            elif actual_annual <= hi:
+                zone = 'within'
+            else:
+                zone = 'above'
+        except InvalidOperation:
+            pass
+    return float(actual_annual), float(deviation) if deviation is not None else None, zone
+
+
+def get_all_dispositions():
+    conn = get_db()
+    rows = conn.execute("""
+        SELECT d.*, h.product_name, h.holding_type, h.principal, h.currency,
+               h.expected_annual_return, h.start_date, h.end_date,
+               h.expected_return_min, h.expected_return_max,
+               a.name AS account_name, a.platform
+        FROM disposition d
+        JOIN holding h ON d.holding_id = h.id
+        JOIN account a ON h.account_id = a.id
+        ORDER BY d.disposition_date DESC, d.id DESC
+    """).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+
+def get_disposition(disposition_id):
+    conn = get_db()
+    row = conn.execute(
+        "SELECT d.*, h.product_name, h.holding_type, h.principal, h.currency, "
+        "h.start_date FROM disposition d JOIN holding h ON d.holding_id = h.id "
+        "WHERE d.id = ?", (disposition_id,)
+    ).fetchone()
+    conn.close()
+    return dict(row) if row else None
+
+
+def insert_disposition(holding_id, disposition_type, actual_amount, notes, disposition_date,
+                       redeem_amount=None, followup_holding_id=None):
+    """Insert disposition with auto return calculation. Handles partial redemption (方案B)."""
+    from decimal import Decimal
+    conn = get_db()
+    h = conn.execute("SELECT * FROM holding WHERE id = ?", (holding_id,)).fetchone()
+    if not h:
+        conn.close()
+        raise ValueError("持仓不存在")
+
+    eff_principal = redeem_amount if disposition_type == '部分赎回' and redeem_amount else h["principal"]
+    actual_annual, deviation, zone = _calc_return(
+        eff_principal, actual_amount, h["start_date"], disposition_date,
+        h["expected_annual_return"], h["holding_type"],
+        h["expected_return_min"], h["expected_return_max"],
+    )
+    is_early = 1 if h["status"] == "提前赎回" else 0
+
+    conn.execute("""
+        INSERT INTO disposition (holding_id, disposition_type, is_early_redeem, redeem_amount,
+                                 actual_amount, actual_annual_return, deviation,
+                                 followup_holding_id, notes, disposition_date)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    """, (holding_id, disposition_type, is_early, redeem_amount, actual_amount,
+          str(actual_annual) if actual_annual is not None else None,
+          str(deviation) if deviation is not None else None,
+          followup_holding_id, notes.strip() if notes else None, disposition_date))
+
+    if disposition_type == '部分赎回' and redeem_amount:
+        p = Decimal(str(h["principal"]))
+        r = Decimal(str(redeem_amount))
+        remaining = str(p - r)
+        conn.execute("UPDATE holding SET status = '已处置' WHERE id = ?", (holding_id,))
+        conn.execute("""
+            INSERT INTO holding (account_id, product_name, holding_type, product_id,
+                                 principal, currency, expected_annual_return,
+                                 expected_return_min, expected_return_max,
+                                 start_date, end_date, status, reason, risk_level)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '持有中', ?, ?)
+        """, (h["account_id"], h["product_name"], h["holding_type"], h["product_id"],
+              remaining, h["currency"], h["expected_annual_return"],
+              h["expected_return_min"], h["expected_return_max"],
+              h["start_date"], h["end_date"], h["reason"], h["risk_level"]))
+    else:
+        conn.execute("UPDATE holding SET status = '已处置' WHERE id = ?", (holding_id,))
+
+    conn.commit()
+    conn.close()
+
+
+def update_disposition(disposition_id, disposition_type, actual_amount, notes, disposition_date,
+                       redeem_amount=None, followup_holding_id=None):
+    """Update disposition and re-calculate return."""
+    from decimal import Decimal
+    conn = get_db()
+    d = conn.execute("SELECT * FROM disposition WHERE id = ?", (disposition_id,)).fetchone()
+    if not d:
+        conn.close()
+        raise ValueError("处置记录不存在")
+    h = conn.execute("SELECT * FROM holding WHERE id = ?", (d["holding_id"],)).fetchone()
+
+    eff_principal = redeem_amount if disposition_type == '部分赎回' and redeem_amount else (h["principal"] if h else d["actual_amount"])
+    actual_annual, deviation, zone = _calc_return(
+        eff_principal, actual_amount, h["start_date"] if h else date.today().isoformat(), disposition_date,
+        h["expected_annual_return"] if h else None,
+        h["holding_type"] if h else None,
+        h["expected_return_min"] if h else None,
+        h["expected_return_max"] if h else None,
+    )
+
+    conn.execute("""
+        UPDATE disposition SET disposition_type = ?, actual_amount = ?, notes = ?,
+               disposition_date = ?, redeem_amount = ?, followup_holding_id = ?,
+               actual_annual_return = ?, deviation = ?
+        WHERE id = ?
+    """, (disposition_type, actual_amount, notes.strip() if notes else None, disposition_date,
+          redeem_amount, followup_holding_id,
+          str(actual_annual) if actual_annual is not None else None,
+          str(deviation) if deviation is not None else None,
+          disposition_id))
+    conn.commit()
+    conn.close()
+
+
+def delete_disposition(disposition_id):
+    conn = get_db()
+    conn.execute("DELETE FROM disposition WHERE id = ?", (disposition_id,))
+    conn.commit()
+    conn.close()
+
+
+def get_comparable_products(holding_id):
+    """Find products with term ±30 days, same or lower risk, still available. PRD 5.3."""
+    conn = get_db()
+    h = conn.execute("SELECT * FROM holding WHERE id = ?", (holding_id,)).fetchone()
+    if not h or not h["end_date"]:
+        conn.close()
+        return []
+
+    from datetime import date
+    try:
+        holding_term = (date.fromisoformat(h["end_date"]) - date.fromisoformat(h["start_date"])).days
+    except (ValueError, TypeError):
+        conn.close()
+        return []
+
+    min_term = holding_term - 30
+    max_term = holding_term + 30
+
+    risk_levels = ['PR1', 'PR2', 'PR3']
+    max_risk_idx = risk_levels.index(h["risk_level"]) if h["risk_level"] in risk_levels else 1
+    allowed_risks = risk_levels[:max_risk_idx + 1]
+
+    rows = conn.execute("""
+        SELECT * FROM product
+        WHERE still_available = 1
+          AND term_days BETWEEN ? AND ?
+          AND risk_level IN ({})
+        ORDER BY expected_annual_return DESC
+    """.format(','.join('?' * len(allowed_risks))),
+        [min_term, max_term] + allowed_risks).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+
 # ── Exchange Rates ──
 
 def get_exchange_rates():
