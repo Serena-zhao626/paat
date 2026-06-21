@@ -260,7 +260,11 @@ def _calc_return(effective_principal, actual_amount, start_date, end_date,
     """Calculate actual annual return%, deviation, and zone (structural deposits only).
     Returns (actual_annual_pct, deviation_pct, zone).
     Zone is 'below'/'within'/'above' for structural deposits, None otherwise.
+    Skips calculation for cash-management holdings (零钱通/余额宝) — daily interest
+    products don't fit the lump-sum buy/sell model needed for meaningful annualization.
     """
+    if holding_type == '现金管理':
+        return None, None, None
     from decimal import Decimal, InvalidOperation
     try:
         p = Decimal(str(effective_principal))
