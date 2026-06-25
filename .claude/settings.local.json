@@ -1,0 +1,22 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(pip list *)",
+      "Bash(python3 *)",
+      "Bash(python generate_template.py)",
+      "WebFetch(domain:paat-pwa.pages.dev)",
+      "Bash(pip3 list *)",
+      "Bash(/d/software/anaconda3/python *)",
+      "Bash(npx tsc *)",
+      "Bash(npm run *)",
+      "Bash(cat .wrangler/config.json)",
+      "Bash(cat wrangler.toml)",
+      "Bash(ls .wrangler/)",
+      "Bash(npx wrangler *)",
+      "Bash(curl -s \"https://paat-pwa.pages.dev/\")",
+      "Bash(python *)",
+      "Bash(git init *)",
+      "Bash(git add *)"
+    ]
+  }
+}
