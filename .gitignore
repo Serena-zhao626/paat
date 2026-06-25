@@ -23,5 +23,14 @@ dist-ssr
 *.sln
 *.sw?
 ~$*
+
+# Python
+data/
+backups/
+__pycache__/
+*.pyc
+.streamlit/secrets*
+
+# Claude / Wrangler
 .claude/
 .wrangler/
