@@ -236,3 +236,22 @@ export function executeItem(itemId: number, accountId: number): number {
   markDirty();
   return holdingId;
 }
+
+/** Revert an executed item back to '计划中' — deletes the created holding */
+export function revertExecution(itemId: number): void {
+  const db = getDBOrThrow();
+  const item = getItem(itemId);
+  if (!item) throw new Error('配置项不存在');
+  if (!item.converted_holding_id) throw new Error('该配置项未转为持仓');
+
+  db.run('DELETE FROM holding WHERE id = ?', [item.converted_holding_id]);
+  db.run("UPDATE allocation_item SET status = '计划中', converted_holding_id = NULL WHERE id = ?", [itemId]);
+  markDirty();
+}
+
+/** Batch set invest_amount for all items in a plan */
+export function batchSetAmount(planId: number, amount: string): void {
+  const db = getDBOrThrow();
+  db.run('UPDATE allocation_item SET invest_amount = ? WHERE plan_id = ?', [amount, planId]);
+  markDirty();
+}

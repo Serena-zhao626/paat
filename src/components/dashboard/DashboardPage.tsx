@@ -66,12 +66,34 @@ export function DashboardPage() {
         </div>
       ) : (
         <div>
-          <div className="text-2xl font-bold text-slate-900 space-x-4">
-            {data.byCurrency.map((c) => (
-              <span key={c.currency}>{c.currency} {fmtAmount(c.amountOrig)}</span>
-            ))}
+          <div className="grid grid-cols-2 gap-3 mb-3">
+            {data.byCurrency.map((c) => {
+              const colors: Record<string, string> = {
+                CNY: 'border-red-400 bg-red-50',
+                USD: 'border-blue-400 bg-blue-50',
+                GBP: 'border-indigo-400 bg-indigo-50',
+                EUR: 'border-emerald-400 bg-emerald-50',
+              };
+              const textColors: Record<string, string> = {
+                CNY: 'text-red-700',
+                USD: 'text-blue-700',
+                GBP: 'text-indigo-700',
+                EUR: 'text-emerald-700',
+              };
+              return (
+                <div key={c.currency} className={`border-l-4 rounded-lg px-3 py-2.5 ${colors[c.currency] ?? 'border-slate-300 bg-slate-50'}`}>
+                  <div className="text-xs text-slate-500 mb-0.5">{c.currency}</div>
+                  <div className={`text-lg font-bold ${textColors[c.currency] ?? 'text-slate-800'}`}>
+                    {fmtAmount(c.amountOrig)}
+                  </div>
+                  {c.currency !== 'CNY' && (
+                    <div className="text-xs text-slate-400 mt-0.5">≈ ¥ {fmtAmount(c.amountCny)}</div>
+                  )}
+                </div>
+              );
+            })}
           </div>
-          <div className="text-xs text-slate-400 mt-1">≈ ¥ {fmtAmount(total)}（参考汇率换算）</div>
+          <div className="text-xs text-slate-400">≈ ¥ {fmtAmount(total)}（参考汇率换算）</div>
         </div>
       )}
 

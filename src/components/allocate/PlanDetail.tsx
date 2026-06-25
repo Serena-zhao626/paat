@@ -4,7 +4,7 @@ import {
   getPlan, updatePlan,
   getItemsByPlan, createItem, updateItem, deleteItem,
   getPlanSummary, estimateItemReturn, executeItem,
-  multiPeriodProjection,
+  multiPeriodProjection, revertExecution, batchSetAmount,
 } from '../../models/allocation';
 import { getAllAccounts } from '../../models/account';
 import { D, fmtAmount } from '../../utils/decimal';
@@ -40,6 +40,7 @@ export function PlanDetail({ planId, onBack }: Props) {
   // Execute state
   const [executingId, setExecutingId] = useState<number | null>(null);
   const [execAccountId, setExecAccountId] = useState<number | null>(null);
+  const [batchAmount, setBatchAmount] = useState('');
 
   const accounts = useMemo(() => getAllAccounts(), [db]);
 
@@ -124,6 +125,23 @@ export function PlanDetail({ planId, onBack }: Props) {
     } catch (e: any) { alert(e?.message ?? '执行失败'); }
   };
 
+  const handleRevert = (itemId: number) => {
+    if (!window.confirm('确认撤销此配置项的执行？将删除对应的持仓记录并恢复为计划中状态。')) return;
+    try {
+      revertExecution(itemId);
+      refresh();
+    } catch (e: any) { alert(e?.message ?? '撤销失败'); }
+  };
+
+  const handleBatchAmount = () => {
+    if (!batchAmount.trim() || !/^\d+(\.\d+)?$/.test(batchAmount.trim())) {
+      alert('请输入有效金额'); return;
+    }
+    if (items.length === 0) return;
+    batchSetAmount(planId, batchAmount.trim());
+    refresh();
+  };
+
   if (!plan) return <div className="p-4 text-slate-500">方案不存在</div>;
 
   return (
@@ -195,6 +213,26 @@ export function PlanDetail({ planId, onBack }: Props) {
       {/* Return comparison chart (only when ≥2 items) */}
       {items.length >= 2 && (
         <ReturnChart items={items} />
+      )}
+
+      {/* Batch amount setter */}
+      {items.length > 0 && (
+        <div className="flex items-center gap-3 bg-white border border-slate-200 rounded-xl px-4 py-3">
+          <label className="text-xs font-medium text-slate-600 whitespace-nowrap">统一金额</label>
+          <input
+            type="text" inputMode="decimal" value={batchAmount}
+            onChange={(e) => setBatchAmount(e.target.value)}
+            placeholder="如：50000"
+            className="flex-1 rounded-lg border border-slate-300 px-3 py-1.5 text-sm"
+            onKeyDown={(e) => e.key === 'Enter' && handleBatchAmount()}
+          />
+          <button
+            onClick={handleBatchAmount}
+            className="px-3 py-1.5 bg-slate-700 text-white text-xs rounded-lg font-medium hover:bg-slate-800 whitespace-nowrap"
+          >
+            应用到全部（{items.length}个）
+          </button>
+        </div>
       )}
 
       {/* Items list */}
@@ -313,7 +351,15 @@ export function PlanDetail({ planId, onBack }: Props) {
                     </div>
                   )}
                   {item.status === '已执行' && item.converted_holding_id && (
-                    <div className="text-xs text-emerald-600 mt-2">✅ 已转为持仓 #{item.converted_holding_id}</div>
+                    <div className="flex items-center justify-between mt-2">
+                      <span className="text-xs text-emerald-600">✅ 已转为持仓 #{item.converted_holding_id}</span>
+                      <button
+                        onClick={() => handleRevert(item.id)}
+                        className="text-xs px-2 py-1 text-amber-600 hover:text-amber-700 hover:bg-amber-50 rounded"
+                      >
+                        撤销
+                      </button>
+                    </div>
                   )}
                 </div>
               );
