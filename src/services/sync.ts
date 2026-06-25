@@ -204,8 +204,6 @@ export async function pushBlob(): Promise<number> {
   const config = readConfig();
   if (!config) throw new Error('Sync not configured');
 
-  console.log('[paat-sync] token hash:', config.tokenHash, 'length:', config.tokenHash.length);
-
   const baseVersion = getSyncVersion();
   const blob = dbToBlob();
 
