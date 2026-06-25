@@ -5,11 +5,4 @@ compatibility_date = "2025-06-25"
 [[d1_databases]]
 binding = "PAAT_DB"
 database_name = "paat-sync-db"
-database_id = ""
-
-[vars]
-# Set via `wrangler secret put AUTH_TOKEN_HASH` — do NOT commit the hash
-# AUTH_TOKEN_HASH = ""
-
-[env.production]
-# Production D1 database_id goes here after `wrangler d1 create paat-sync-db`
+database_id = "4185dd50-029e-4b2e-a005-8aeadffaf0d2"
