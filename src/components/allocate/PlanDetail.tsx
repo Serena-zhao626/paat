@@ -7,6 +7,7 @@ import {
   multiPeriodProjection, revertExecution, batchSetAmount,
 } from '../../models/allocation';
 import { getAllAccounts } from '../../models/account';
+import { getAllProducts } from '../../models/product';
 import { D, fmtAmount } from '../../utils/decimal';
 import { today, addDays } from '../../utils/date';
 import { CURRENCIES, RISK_LEVELS, PRODUCT_SUBTYPES, PROJECTION_PERIODS } from '../../constants';
@@ -43,6 +44,7 @@ export function PlanDetail({ planId, onBack }: Props) {
   const [batchAmount, setBatchAmount] = useState('');
 
   const accounts = useMemo(() => getAllAccounts(), [db]);
+  const catalogProducts = useMemo(() => getAllProducts().filter((p) => p.still_available === 1), [db]);
 
   const refresh = () => {
     try { setItems(getItemsByPlan(planId)); } catch { /* DB not ready */ }
@@ -399,6 +401,39 @@ export function PlanDetail({ planId, onBack }: Props) {
                    '固定封闭天数，到期自动兑付'}
                 </p>
               </div>
+
+              {/* Product catalog selector */}
+              {catalogProducts.length > 0 && (
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">从产品目录选择（自动填充）</label>
+                  <select
+                    value=""
+                    onChange={(e) => {
+                      const pid = parseInt(e.target.value);
+                      const prod = catalogProducts.find((p) => p.id === pid);
+                      if (!prod) return;
+                      // Map catalog product_type to allocation product_subtype
+                      const subtype = prod.product_type === '现金管理' ? '现金管理' : '到期自动型';
+                      setForm((f) => ({
+                        ...f,
+                        product_name: prod.name,
+                        expected_annual_return: prod.expected_annual_return ?? '',
+                        term_days: subtype === '现金管理' ? '' : String(prod.term_days),
+                        product_subtype: subtype,
+                        risk_level: prod.risk_level,
+                      }));
+                    }}
+                    className="w-full rounded-lg border border-indigo-300 bg-indigo-50 px-3 py-2 text-sm text-indigo-700"
+                  >
+                    <option value="">— 手动输入 —</option>
+                    {catalogProducts.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name} · {p.issuer} · {p.expected_annual_return ?? '—'}% · {p.term_days}天 · {p.risk_level}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
 
               <div>
                 <label className="block text-xs font-medium text-slate-600 mb-1">产品名称 *</label>
