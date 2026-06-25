@@ -31,8 +31,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const h = localStorage.getItem(PIN_HASH_KEY);
     const l = parseInt(localStorage.getItem(PIN_LEN_KEY) || '0', 10);
-    setStoredHash(h);
-    setStoredPinLength(l || 0);
+    // Detect old FNV-1a fallback hashes (8 chars) from before pure-JS SHA-256 migration
+    if (h && h.length < 64) {
+      localStorage.removeItem(PIN_HASH_KEY);
+      localStorage.removeItem(PIN_LEN_KEY);
+      setStoredHash(null);
+      setStoredPinLength(0);
+    } else {
+      setStoredHash(h);
+      setStoredPinLength(l || 0);
+    }
     setIsLocked(true);
     setReady(true);
   }, []);

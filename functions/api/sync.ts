@@ -63,9 +63,9 @@ export default {
       return corsResponse({ error: 'Not found' }, 404);
     }
 
-    const expectedToken = env.AUTH_TOKEN_HASH;
+    const expectedToken = (env.AUTH_TOKEN_HASH || '').trim();
     if (expectedToken) {
-      const token = request.headers.get('X-PAAT-Token');
+      const token = (request.headers.get('X-PAAT-Token') || '').trim();
       if (!token || token !== expectedToken) {
         return corsResponse({ error: 'Unauthorized' }, 401);
       }
