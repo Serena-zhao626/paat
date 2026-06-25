@@ -7,6 +7,7 @@ interface Tab {
 const tabs: Tab[] = [
   { key: '#/', label: '看板', icon: '📊' },
   { key: '#/allocate', label: '配置', icon: '📋' },
+  { key: '#/products', label: '产品', icon: '🏷️' },
   { key: '#/calendar', label: '日历', icon: '📅' },
   { key: '#/settings', label: '设置', icon: '⚙️' },
 ];

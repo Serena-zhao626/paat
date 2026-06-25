@@ -4,6 +4,7 @@ import { DashboardPage } from '../dashboard/DashboardPage';
 import { CalendarPage } from '../calendar/CalendarPage';
 import { SettingsPage } from '../settings/SettingsPage';
 import { AllocatePage } from '../allocate/AllocatePage';
+import { ProductCatalogPage } from '../products/ProductCatalogPage';
 
 function getHash(): string {
   return window.location.hash || '#/';
@@ -27,7 +28,7 @@ export function AppShell() {
         </div>
       </header>
       <main>
-        {hash === '#/allocate' ? <AllocatePage /> : hash === '#/calendar' ? <CalendarPage /> : hash === '#/settings' ? <SettingsPage /> : <DashboardPage />}
+        {hash === '#/allocate' ? <AllocatePage /> : hash === '#/calendar' ? <CalendarPage /> : hash === '#/products' ? <ProductCatalogPage /> : hash === '#/settings' ? <SettingsPage /> : <DashboardPage />}
       </main>
       <TabBar />
     </div>

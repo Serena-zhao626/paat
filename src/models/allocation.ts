@@ -233,6 +233,14 @@ export function executeItem(itemId: number, accountId: number): number {
   // Update item status
   db.run("UPDATE allocation_item SET status = '已执行', converted_holding_id = ? WHERE id = ?", [holdingId, itemId]);
 
+  // Deduct from account balance
+  const accRows = db.exec('SELECT balance FROM account WHERE id = ?', [accountId]);
+  if (accRows.length && accRows[0].values.length) {
+    const currentBalance = D(String(accRows[0].values[0]![0]));
+    const newBalance = currentBalance.minus(D(item.invest_amount));
+    db.run('UPDATE account SET balance = ?, updated_at = ? WHERE id = ?', [newBalance.toString(), now, accountId]);
+  }
+
   markDirty();
   return holdingId;
 }
@@ -244,8 +252,29 @@ export function revertExecution(itemId: number): void {
   if (!item) throw new Error('配置项不存在');
   if (!item.converted_holding_id) throw new Error('该配置项未转为持仓');
 
+  // Get holding info before deleting (account_id + principal)
+  const holdRows = db.exec('SELECT account_id, principal FROM holding WHERE id = ?', [item.converted_holding_id]);
+  let accountId: number | null = null;
+  let principal: string | null = null;
+  if (holdRows.length && holdRows[0].values.length) {
+    accountId = holdRows[0].values[0]![0] as number;
+    principal = holdRows[0].values[0]![1] as string;
+  }
+
   db.run('DELETE FROM holding WHERE id = ?', [item.converted_holding_id]);
   db.run("UPDATE allocation_item SET status = '计划中', converted_holding_id = NULL WHERE id = ?", [itemId]);
+
+  // Restore account balance
+  if (accountId && principal) {
+    const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
+    const accRows = db.exec('SELECT balance FROM account WHERE id = ?', [accountId]);
+    if (accRows.length && accRows[0].values.length) {
+      const currentBalance = D(String(accRows[0].values[0]![0]));
+      const newBalance = currentBalance.plus(D(principal));
+      db.run('UPDATE account SET balance = ?, updated_at = ? WHERE id = ?', [newBalance.toString(), now, accountId]);
+    }
+  }
+
   markDirty();
 }
 
