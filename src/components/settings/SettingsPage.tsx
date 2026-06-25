@@ -7,12 +7,15 @@ import { readJSONFile, importAllData, validateImportData } from '../../importExp
 import { readExcelFile } from '../../importExport/excelImport';
 import { getDBOrThrow } from '../../db/connection';
 import { useDB } from '../../hooks/useDB';
+import { useSyncContext } from '../../context/SyncContext';
 import { D } from '../../utils/decimal';
 import { ConfirmDialog } from '../shared/ConfirmDialog';
+import { SyncSection } from './SyncSection';
 
 export function SettingsPage() {
   const { waterline, rates, saveWaterline, saveAllRates, load } = useSettings();
   const { refresh } = useDB();
+  const sync = useSyncContext();
 
   const [wl, setWl] = useState(waterline);
   const [rateValues, setRateValues] = useState<Record<string, string>>({});
@@ -197,6 +200,9 @@ export function SettingsPage() {
           onCancel={() => { setShowConfirm(false); setImportData(null); setImportPreview(null); }}
         />
       )}
+
+      {/* Sync */}
+      <SyncSection sync={sync} />
     </div>
   );
 }

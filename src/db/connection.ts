@@ -122,10 +122,22 @@ export function getDBOrThrow(): Database {
   return db;
 }
 
+type DirtyListener = () => void;
+const dirtyListeners: DirtyListener[] = [];
+
+export function onDirty(listener: DirtyListener): () => void {
+  dirtyListeners.push(listener);
+  return () => {
+    const idx = dirtyListeners.indexOf(listener);
+    if (idx >= 0) dirtyListeners.splice(idx, 1);
+  };
+}
+
 export function markDirty(): void {
   dirty = true;
   if (persistTimer) clearTimeout(persistTimer);
   persistTimer = setTimeout(() => persistDB(), PERSIST_DELAY_MS);
+  for (const fn of dirtyListeners) fn();
 }
 
 export async function persistDB(): Promise<void> {

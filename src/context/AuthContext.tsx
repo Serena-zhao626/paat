@@ -1,28 +1,8 @@
 import { createContext, useState, useCallback, useEffect, type ReactNode } from 'react';
+import { sha256 } from '../utils/crypto';
 
 const PIN_HASH_KEY = 'paat_pin_hash';
 const PIN_LEN_KEY = 'paat_pin_len';
-
-async function sha256(input: string): Promise<string> {
-  const data = new TextEncoder().encode(input);
-  if (crypto.subtle) {
-    try {
-      const hash = await crypto.subtle.digest('SHA-256', data);
-      return Array.from(new Uint8Array(hash))
-        .map((b) => b.toString(16).padStart(2, '0'))
-        .join('');
-    } catch {
-      // fall through to fallback
-    }
-  }
-  // Fallback: FNV-1a-like hash (adequate for local PIN lock)
-  let h = 0x811c9dc5;
-  for (let i = 0; i < data.length; i++) {
-    h ^= data[i]!;
-    h = Math.imul(h, 0x01000193);
-  }
-  return (h >>> 0).toString(16).padStart(8, '0');
-}
 
 export interface AuthContextValue {
   isLocked: boolean;
